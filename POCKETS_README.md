@@ -25,7 +25,7 @@ Install [Pockets](https://github.com/runpockets/pockets), then add this Pocket u
 
 For both new installations and upgrades, set **Runtime variables** before clicking **Build & start**. Set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the node endpoints for each network. Recheck saved endpoint values after the upgrade, as they are now secret variables.
 
-Sign in with the username `staker` and that password. Only the minimal `/health` check is public. Missing or short passwords leave the application unavailable. The console uses HTTP Basic authentication. Keep the published port on loopback and use HTTPS for any network access. A reverse proxy must preserve the original Host and Authorization headers. If the embedded view cannot show the authentication prompt, open the console in a local browser.
+Sign in with that password on the lock screen (no username required). Only the minimal `/health` check is public. Missing or short passwords leave the application unavailable. Sessions use an `HttpOnly; SameSite=Lax` cookie with a Lock button in the header to sign out. Keep the published port on loopback and use HTTPS for any network access. A reverse proxy must preserve the original Host and Cookie headers (and set `X-Forwarded-Proto: https`).
 
 ---
 
@@ -40,7 +40,7 @@ Sign in with the username `staker` and that password. Only the minimal `/health`
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `CONSOLE_PASSWORD` | Yes | Random password of at least 8 characters for the `staker` login. |
+| `CONSOLE_PASSWORD` | Yes | Random password of at least 8 characters to unlock the console. |
 | `MAINNET_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Automatically starts the bundled `deposit-backend`. Supports comma-separated fallback URLs. |
 | `MAINNET_RPC_URL` | Required for offline signing | Local/self-hosted Mainnet Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/mainnet`. |
 | `HOODI_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Automatically starts the bundled `deposit-backend`. Supports comma-separated fallback URLs. |
@@ -101,7 +101,7 @@ MAINNET_API_URL=http://127.0.0.1:8081/api
 MAINNET_RPC_URL=http://127.0.0.1:8545
 ```
 
-Run `node --env-file=.env server/index.js` in one terminal and `npm run dev` in another. Visit `http://127.0.0.1:3001/runtime-config.js` to sign in, then open `http://127.0.0.1:3001/`. The Vite development server proxies the API, RPC and runtime configuration to the Node server on loopback port 8080. Keep the development server private.
+Run `node --env-file=.env server/index.js` in one terminal and `npm run dev` in another. Visit `http://127.0.0.1:3001/login` to unlock the console, then use `http://127.0.0.1:3001/`. The Vite development server proxies the login, API, RPC and runtime configuration to the Node server on loopback port 8080. Keep the development server private.
 
 ### Build & run with Docker / Podman
 

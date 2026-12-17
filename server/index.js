@@ -1,10 +1,16 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { accessSync, constants as fsConstants, mkdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  createSessionAuth,
+  MAX_LOGIN_BODY_BYTES,
+  MIN_PASSWORD_LENGTH,
+  renderLoginPage,
+  sanitizeNextPath,
+} from "./auth.js";
 import { createCache } from "./cache.js";
 import { createDepositBackendManager, parseBeaconUrls } from "./depositBackend.js";
 import { createStateStore } from "./state.js";
@@ -15,7 +21,6 @@ const DEFAULT_DEPOSIT_BACKEND_BIN = "/usr/local/bin/deposit-backend";
 const DEFAULT_MAINNET_BACKEND_PORT = 18081;
 const DEFAULT_HOODI_BACKEND_PORT = 18082;
 
-const MIN_PASSWORD_LENGTH = 8;
 const MAX_STATE_BODY_BYTES = 4 * 1024;
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
 const MAX_RPC_BATCH_SIZE = 50;
@@ -281,12 +286,95 @@ function sendText(
   res.end(headOnly ? undefined : text);
 }
 
-// Authentication is independent of browser Origin / Fetch Metadata checks.
-function createAuthenticator(password) {
-  if (!password || password.trim().length < MIN_PASSWORD_LENGTH) return null;
-  const digest = (value) => createHash("sha256").update(value).digest();
-  const expected = digest("Basic " + Buffer.from("staker:" + password).toString("base64"));
-  return (req) => timingSafeEqual(expected, digest(req.headers.authorization || ""));
+function sendRedirect(res, location, extraHeaders = {}, headOnly = false) {
+  res.writeHead(
+    303,
+    defaultHeaders({
+      Location: location,
+      "Content-Length": 0,
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    }),
+  );
+  res.end();
+}
+
+function isBrowserHtmlNavigation(req, pathname) {
+  const method = req.method || "GET";
+  if (method !== "GET" && method !== "HEAD") return false;
+  if (
+    pathname === "/api" ||
+    pathname.startsWith("/api/") ||
+    pathname === "/rpc" ||
+    pathname.startsWith("/rpc/") ||
+    pathname === "/auth" ||
+    pathname.startsWith("/auth/") ||
+    pathname.startsWith("/assets/") ||
+    pathname === "/runtime-config.js" ||
+    pathname === "/health"
+  ) {
+    return false;
+  }
+  const accept = String(req.headers.accept || "").toLowerCase();
+  return accept.includes("text/html");
+}
+
+async function readLoginBody(req) {
+  const contentType = String(req.headers["content-type"] || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+
+  const isJson = contentType === "application/json";
+  const isForm = contentType === "application/x-www-form-urlencoded";
+  if (!isJson && !isForm) {
+    const err = new Error(
+      "Content-Type must be application/x-www-form-urlencoded or application/json",
+    );
+    err.statusCode = 415;
+    throw err;
+  }
+
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_LOGIN_BODY_BYTES) {
+      const err = new Error("Request body too large");
+      err.statusCode = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
+
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (isJson) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      const err = new Error("Invalid JSON body");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      const err = new Error("JSON body must be an object");
+      err.statusCode = 400;
+      throw err;
+    }
+    return {
+      password: typeof parsed.password === "string" ? parsed.password : "",
+      next: typeof parsed.next === "string" ? parsed.next : "/",
+      isJson: true,
+    };
+  }
+
+  const params = new URLSearchParams(raw);
+  return {
+    password: params.get("password") ?? "",
+    next: params.get("next") ?? "/",
+    isJson: false,
+  };
 }
 
 async function readUpstream(response) {
@@ -507,7 +595,7 @@ export function createAppServer(options = {}) {
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(dataDir, "cache"), { recursive: true });
 
-  const authenticate = createAuthenticator(env.CONSOLE_PASSWORD);
+  const auth = createSessionAuth(env.CONSOLE_PASSWORD);
   let pending = 0;
   const cache = createCache({ dataDir });
   const stateStore = createStateStore({ dataDir });
@@ -583,7 +671,7 @@ export function createAppServer(options = {}) {
           dataWritable ? 200 : 503,
           {
             status: dataWritable ? "ok" : "degraded",
-            ...(authenticate?.(req) && {
+            ...(auth?.verifyRequest(req) && {
               service: "staker-console",
               dataDirWritable: dataWritable,
               networks: {
@@ -604,7 +692,7 @@ export function createAppServer(options = {}) {
         return;
       }
 
-      if (!authenticate) {
+      if (!auth) {
         sendText(
           res,
           503,
@@ -615,16 +703,119 @@ export function createAppServer(options = {}) {
         );
         return;
       }
-      if (!authenticate(req)) {
-        sendJson(
+
+      // 1b. Password-only login page and session auth endpoints
+      if (pathname === "/login") {
+        if (method !== "GET" && method !== "HEAD") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD" }, headOnly);
+          return;
+        }
+        const nextPath = sanitizeNextPath(parsedUrl.searchParams.get("next") || "/");
+        if (auth.verifyRequest(req)) {
+          sendRedirect(res, nextPath, {}, headOnly);
+          return;
+        }
+        const html = renderLoginPage({
+          error: parsedUrl.searchParams.get("error") || "",
+          nextPath,
+        });
+        sendText(
           res,
-          401,
-          { error: "Authentication required" },
-          {
-            "WWW-Authenticate": 'Basic realm="Staker Console", charset="UTF-8"',
-          },
+          200,
+          html,
+          "text/html; charset=utf-8",
+          { "Cache-Control": "no-store" },
           headOnly,
         );
+        return;
+      }
+
+      if (pathname === "/auth/login") {
+        if (method !== "POST") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "POST" }, headOnly);
+          return;
+        }
+        if (!isSameOriginWrite(req)) {
+          sendJson(res, 403, { error: "Cross-origin login rejected" });
+          return;
+        }
+        const { password, next, isJson } = await readLoginBody(req);
+        const safeNext = sanitizeNextPath(next);
+        const nextQuery =
+          safeNext !== "/" ? `&next=${encodeURIComponent(safeNext)}` : "";
+
+        if (auth.isRateLimited(req)) {
+          if (isJson) {
+            sendJson(
+              res,
+              429,
+              { error: "Too many failed attempts" },
+              { "Retry-After": "300" },
+            );
+          } else {
+            sendRedirect(res, `/login?error=rate_limited${nextQuery}`);
+          }
+          return;
+        }
+
+        if (!auth.verifyPassword(password)) {
+          auth.recordFailure(req);
+          if (isJson) {
+            sendJson(res, 401, { error: "Incorrect password" });
+          } else {
+            sendRedirect(res, `/login?error=invalid${nextQuery}`);
+          }
+          return;
+        }
+
+        auth.clearFailures(req);
+        const cookie = auth.createSessionCookie(req);
+        if (isJson) {
+          sendJson(res, 200, { ok: true }, { "Set-Cookie": cookie });
+        } else {
+          sendRedirect(res, safeNext, { "Set-Cookie": cookie });
+        }
+        return;
+      }
+
+      if (pathname === "/auth/logout") {
+        if (method !== "POST") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "POST" }, headOnly);
+          return;
+        }
+        if (!isSameOriginWrite(req)) {
+          sendJson(res, 403, { error: "Cross-origin logout rejected" });
+          return;
+        }
+        const cookie = auth.destroySessionCookie(req);
+        const wantsJson =
+          String(req.headers.accept || "").includes("application/json") ||
+          String(req.headers["content-type"] || "")
+            .toLowerCase()
+            .startsWith("application/json");
+        if (wantsJson) {
+          sendJson(res, 200, { ok: true }, { "Set-Cookie": cookie });
+        } else {
+          sendRedirect(res, "/login", { "Set-Cookie": cookie });
+        }
+        return;
+      }
+
+      if (pathname === "/auth" || pathname.startsWith("/auth/")) {
+        sendJson(res, 404, { error: "Auth route not found" }, {}, headOnly);
+        return;
+      }
+
+      if (!auth.verifyRequest(req)) {
+        if (isBrowserHtmlNavigation(req, pathname)) {
+          const target =
+            pathname === "/"
+              ? "/login"
+              : `/login?next=${encodeURIComponent(pathname + parsedUrl.search)}`;
+          sendRedirect(res, target, {}, headOnly);
+          return;
+        }
+        sendJson(res, 401, { error: "Authentication required" }, {}, headOnly);
         return;
       }
       if (pathname.startsWith("/api/") || pathname.startsWith("/rpc/")) {

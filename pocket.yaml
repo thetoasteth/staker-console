@@ -24,7 +24,7 @@ runtimeVariables:
   - name: CONSOLE_PASSWORD
     kind: secret
     required: true
-    purpose: Set a unique random password of at least 8 characters for the staker login.
+    purpose: Set a unique random password of at least 8 characters to unlock the console.
   - name: MAINNET_BEACON_URL
     kind: secret
     purpose: Local/self-hosted Mainnet Beacon Node REST API URL (e.g. http://host.docker.internal:5052). Automatically starts the bundled deposit-backend. Supports comma-separated fallback URLs.

@@ -31,12 +31,30 @@ const VALID_ADDRESS = "0xd8da6bf26964af9d7eed9e03e53415d37aa9604a";
 const VALID_PUBKEY = `0x${"ab".repeat(48)}`;
 
 const testPassword = "test-server-only-password";
-const authorization =
-  "Basic " + Buffer.from("staker:" + testPassword).toString("base64");
-function authenticatedFetch(url, options = {}) {
+const sessionCookies = new Map();
+
+async function loginForCookie(port, password = testPassword) {
+  const res = await fetch(`http://127.0.0.1:${port}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  if (res.status !== 200) return "";
+  const setCookie = res.headers.get("set-cookie") || "";
+  return setCookie.split(";")[0];
+}
+
+async function authenticatedFetch(url, options = {}) {
+  const parsed = new URL(url);
+  const port = Number(parsed.port);
+  let cookie = sessionCookies.get(port);
+  if (!cookie) {
+    cookie = await loginForCookie(port);
+    if (cookie) sessionCookies.set(port, cookie);
+  }
   return fetch(url, {
     ...options,
-    headers: { authorization, ...options.headers },
+    headers: { ...(cookie ? { cookie } : {}), ...options.headers },
   });
 }
 
@@ -86,6 +104,7 @@ async function bootTestServer(options = {}) {
 }
 
 afterEach(async () => {
+  sessionCookies.clear();
   while (activeServers.length > 0) {
     const srv = activeServers.pop();
     await new Promise((resolve) => srv.close(resolve));
@@ -728,31 +747,108 @@ describe("Security regressions", () => {
       ["/api/mainnet/v1/head", "GET"],
       ["/rpc/mainnet", "POST"],
     ]) {
-      for (const headers of [{}, { authorization: "Basic invalid" }]) {
+      for (const headers of [{}, { cookie: "staker_session=invalid-token" }]) {
         const res = await fetch(url + route, { method, headers });
         assert.equal(res.status, 401);
-        assert.match(res.headers.get("www-authenticate"), /^Basic/);
+        assert.equal(res.headers.get("www-authenticate"), null);
       }
     }
-    const res = await authenticatedFetch(url + "/runtime-config.js");
+
+    // Browser HTML navigation redirects to password-only /login screen
+    const navRes = await fetch(url + "/dashboard", {
+      headers: { accept: "text/html" },
+      redirect: "manual",
+    });
+    assert.equal(navRes.status, 303);
+    assert.equal(navRes.headers.get("location"), "/login?next=%2Fdashboard");
+
+    const loginPage = await fetch(url + "/login?next=%2Fdashboard");
+    assert.equal(loginPage.status, 200);
+    const loginHtml = await loginPage.text();
+    assert.match(loginHtml, /type="password"/);
+    assert.doesNotMatch(loginHtml, /name="username"/i);
+
+    // Reject cross-origin login
+    const crossSiteLogin = await fetch(url + "/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Sec-Fetch-Site": "cross-site",
+      },
+      body: `password=${encodeURIComponent(testPassword)}`,
+    });
+    assert.equal(crossSiteLogin.status, 403);
+
+    // Form login sets HttpOnly cookie and sanitizes open redirects
+    const formLogin = await fetch(url + "/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `password=${encodeURIComponent(testPassword)}&next=${encodeURIComponent("//evil.example/phish")}`,
+      redirect: "manual",
+    });
+    assert.equal(formLogin.status, 303);
+    assert.equal(formLogin.headers.get("location"), "/");
+    const setCookie = formLogin.headers.get("set-cookie") || "";
+    assert.match(setCookie, /staker_session=/);
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Lax/);
+
+    const cookiePair = setCookie.split(";")[0];
+    const res = await fetch(url + "/runtime-config.js", {
+      headers: { cookie: cookiePair },
+    });
     assert.equal(res.status, 200);
     assert.ok(!(await res.text()).includes(testPassword));
+
+    // Logout immediately invalidates the session cookie
+    const logoutRes = await fetch(url + "/auth/logout", {
+      method: "POST",
+      headers: { cookie: cookiePair, accept: "application/json" },
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.match(logoutRes.headers.get("set-cookie") || "", /Max-Age=0/);
+    const afterLogout = await fetch(url + "/api/state", {
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(afterLogout.status, 401);
   });
 
-  it("accepts exactly eight characters and still requires the correct password", async () => {
+  it("accepts exactly eight characters, rejects wrong passwords, and rate-limits brute force", async () => {
     const password = "abcdefgh";
     const { port } = await bootTestServer({
       ...(await createTempFixture()),
       env: { CONSOLE_PASSWORD: password },
     });
-    const url = `http://127.0.0.1:${port}/api/state`;
-    assert.equal((await authenticatedFetch(url)).status, 401);
-    const res = await fetch(url, {
-      headers: {
-        authorization: "Basic " + Buffer.from("staker:" + password).toString("base64"),
-      },
+    const base = `http://127.0.0.1:${port}`;
+    assert.equal((await fetch(base + "/api/state")).status, 401);
+
+    const badLogin = await fetch(base + "/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "wrong-password" }),
     });
+    assert.equal(badLogin.status, 401);
+
+    const cookie = await loginForCookie(port, password);
+    assert.ok(cookie.startsWith("staker_session="));
+    const res = await fetch(base + "/api/state", { headers: { cookie } });
     assert.equal(res.status, 200);
+
+    // Trigger rate limit after 10 failed login attempts
+    for (let i = 0; i < 10; i += 1) {
+      const fail = await fetch(base + "/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: "nope-nope" }),
+      });
+      assert.equal(fail.status, 401);
+    }
+    const limited = await fetch(base + "/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    assert.equal(limited.status, 429);
   });
 
   it("keeps console secrets out of child processes and redacts logged endpoints", async () => {

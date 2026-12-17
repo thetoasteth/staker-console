@@ -1,13 +1,21 @@
 "use client";
 
-import { Check, ContentCopy, ExpandMore, Logout } from "@mui/icons-material";
+import {
+  Check,
+  ContentCopy,
+  ExpandMore,
+  LockOutlined,
+  Logout,
+} from "@mui/icons-material";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
+import IconButton from "@mui/material/IconButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import React, { useEffect, useState } from "react";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
@@ -86,6 +94,18 @@ const Header: React.FC = () => {
   const handleDisconnect = () => {
     setAccountMenuAnchor(null);
     disconnect();
+  };
+
+  const handleLockConsole = async () => {
+    try {
+      await fetch("/auth/logout", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+    } catch {
+      // Redirect to login even if logout request fails
+    }
+    window.location.href = "/login";
   };
 
   const formattedBalance = balanceLoading
@@ -190,6 +210,16 @@ const Header: React.FC = () => {
             )}
           </>
         )}
+        <Tooltip title="Lock console">
+          <IconButton
+            size="small"
+            color="inherit"
+            aria-label="Lock console"
+            onClick={handleLockConsole}
+          >
+            <LockOutlined fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
     </Box>
   );
