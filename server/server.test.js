@@ -182,6 +182,7 @@ describe("URL helpers, runtime settings, and JSON-RPC validation", () => {
 
   it("allowlists only expected deposit-backend routes", () => {
     assert.ok(matchAllowedApiRoute("/v1/head"));
+    assert.ok(matchAllowedApiRoute("/v1/fork/head"));
     assert.ok(matchAllowedApiRoute(`/v1/validators/${VALID_ADDRESS}`));
     assert.ok(matchAllowedApiRoute(`/v1/validator/${VALID_PUBKEY}`));
     assert.ok(matchAllowedApiRoute(`/v1/builders/${VALID_ADDRESS}`));

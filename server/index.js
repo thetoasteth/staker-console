@@ -65,6 +65,7 @@ const MIME_TYPES = Object.freeze({
 // Strict allowlist of read-only deposit-backend API endpoints used by Staker Console.
 const ALLOWED_API_ROUTES = [
   { pattern: /^\/v1\/head$/, ttlMs: 15_000 },
+  { pattern: /^\/v1\/fork\/head$/, ttlMs: 60_000 },
   { pattern: /^\/v1\/validators\/0x[0-9a-fA-F]{40}$/, ttlMs: 20_000 },
   { pattern: /^\/v1\/validator\/0x[0-9a-fA-F]{96}$/, ttlMs: 60_000 },
   { pattern: /^\/v1\/builders\/0x[0-9a-fA-F]{40}$/, ttlMs: 20_000 },

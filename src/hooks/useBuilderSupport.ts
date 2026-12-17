@@ -1,40 +1,56 @@
 import { useQuery } from "@tanstack/react-query";
-import { useConnection, useChainId } from "wagmi";
+import { useChainId, useConnection } from "wagmi";
 
-import { getGloasForkEpoch } from "@/config/networks";
+import { getGloasForkVersion } from "@/config/networks";
+import { isForkVersionActive } from "@/utils/fork";
 
 import { fetchBuilders } from "./useBuilders";
-import { useCurrentEpoch } from "./useCurrentEpoch";
+import { useForkInfo } from "./useForkInfo";
 
 export const useBuilderSupport = () => {
   const chainId = useChainId();
-  const currentEpoch = useCurrentEpoch();
-  const forkEpoch = getGloasForkEpoch(chainId);
-
   const { address } = useConnection();
-  const ready =
-    forkEpoch !== undefined &&
-    currentEpoch !== undefined &&
-    currentEpoch >= forkEpoch;
+  const forkVersion = getGloasForkVersion(chainId);
+  const { data, isPending, isLoadingError, refetch } = useForkInfo();
+
+  const forkActive =
+    !isPending &&
+    !isLoadingError &&
+    !!data?.data &&
+    isForkVersionActive(data.data.current_version, forkVersion);
+
   const capability = useQuery({
     queryKey: ["builders", address, chainId],
     queryFn: () => fetchBuilders(address, chainId),
-    enabled: ready && !!address,
+    enabled: forkActive && !!address,
     retry: false,
   });
 
-  if (forkEpoch === undefined) {
-    return { forkEpoch, isLoading: false, isSupported: false };
+  if (isPending) {
+    return {
+      isLoading: true,
+      isError: false,
+      backendUnavailable: false,
+      isSupported: false,
+      refetch,
+    };
   }
 
-  if (currentEpoch === undefined) {
-    return { forkEpoch, isLoading: true, isSupported: false };
+  if (isLoadingError) {
+    return {
+      isLoading: false,
+      isError: true,
+      backendUnavailable: false,
+      isSupported: false,
+      refetch,
+    };
   }
 
   return {
-    forkEpoch,
-    isLoading: capability.isLoading,
-    backendUnavailable: ready && capability.isError,
-    isSupported: ready && !!address && capability.isSuccess,
+    isLoading: forkActive && !!address && capability.isLoading,
+    isError: false,
+    backendUnavailable: forkActive && capability.isError,
+    refetch,
+    isSupported: forkActive && !!address && capability.isSuccess,
   };
 };

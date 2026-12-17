@@ -25,17 +25,12 @@ const protectedRoutes = [
   "/consolidate",
   "/withdraw",
   "/exit",
+  "/builders",
 ];
 
 function AppContent() {
-  const {
-    isConnected,
-    isConnecting,
-    isDisconnected,
-    address,
-    chainId,
-    connector,
-  } = useConnection();
+  const { isConnected, isDisconnected, address, chainId, connector } =
+    useConnection();
   const configuredChain = useChainId();
   const supported =
     chainId === configuredChain && networks.some((n) => n.id === chainId);
@@ -44,15 +39,7 @@ function AppContent() {
   const location = useLocation();
   const navigate = useNavigate();
   const [hasConnected, setHasConnected] = useState<boolean>(false);
-  const [isInitialized, setIsInitialized] = useState<boolean>(false);
   const [redirectRoute, setRedirectRoute] = useState<string>("");
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsInitialized(true);
-    }, 100);
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     if (isConnected && !hasConnected) {
@@ -83,11 +70,7 @@ function AppContent() {
       setRedirectRoute(location.pathname);
       navigate("/dashboard", { replace: true });
     }
-  }, [isConnecting, isConnected, location.pathname, navigate]);
-
-  if (isConnecting || !isInitialized) {
-    return null;
-  }
+  }, [isConnected, location.pathname, navigate]);
 
   return (
     <Box id="root" className="flex h-dvh overflow-hidden">
