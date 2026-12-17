@@ -8,7 +8,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useChainId } from "wagmi";
 
-import { config } from "@/config/appkit";
+import { config } from "@/config/wagmi";
 import { QueueType, TransactionState } from "@/types";
 import {
   BatchRunner,

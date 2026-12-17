@@ -1,0 +1,35 @@
+apiVersion: pockets.dev/v1alpha1
+kind: Pocket
+metadata:
+  id: staker-console
+  name: "Staker Console"
+  version: "0.1.0"
+  description: Manage Ethereum validators locally — deposit, top-up, upgrade, consolidate, withdraw, and exit with zero third-party providers.
+runtime:
+  image: localhost/pockets-staker-console:local
+  architectures: [arm64, amd64]
+web:
+  port: 8080
+  healthcheck: /health
+storage:
+  name: data
+  path: /data
+runtimeVariables:
+  - name: VITE_MAINNET_API_URL
+    kind: plain
+    purpose: Self-hosted Mainnet deposit-backend API base URL (e.g. http://host.docker.internal:8081/api).
+  - name: MAINNET_RPC_URL
+    kind: plain
+    purpose: Local/self-hosted Mainnet execution client JSON-RPC URL (e.g. http://host.docker.internal:8545), proxied at /rpc/mainnet.
+  - name: VITE_HOODI_API_URL
+    kind: plain
+    purpose: Self-hosted Hoodi deposit-backend API base URL (e.g. http://host.docker.internal:8081/api).
+  - name: HOODI_RPC_URL
+    kind: plain
+    purpose: Local/self-hosted Hoodi execution client JSON-RPC URL (e.g. http://host.docker.internal:8545), proxied at /rpc/hoodi.
+  - name: VITE_MAINNET_APP_URL
+    kind: plain
+    purpose: Optional URL for a separate Mainnet Staker Console instance.
+  - name: VITE_HOODI_APP_URL
+    kind: plain
+    purpose: Optional URL for a separate Hoodi Staker Console instance.

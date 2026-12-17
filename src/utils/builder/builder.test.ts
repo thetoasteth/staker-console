@@ -10,7 +10,7 @@ import {
   parseBuilderDepositAmount,
 } from "./index";
 
-vi.mock("@/config/appkit", () => ({
+vi.mock("@/config/wagmi", () => ({
   config: {},
 }));
 

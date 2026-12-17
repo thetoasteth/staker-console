@@ -1,0 +1,1 @@
+window.__STAKER_CONSOLE_CONFIG__ = window.__STAKER_CONSOLE_CONFIG__ || {};

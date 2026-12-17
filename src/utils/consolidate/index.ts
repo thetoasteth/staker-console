@@ -1,6 +1,6 @@
 import { getPublicClient } from "@wagmi/core";
 
-import { config } from "@/config/appkit";
+import { config } from "@/config/wagmi";
 import { getConsolidateContractAddress } from "@/config/networks";
 import { Queue } from "@/types";
 import { isValidPubkey } from "@/utils/hex";

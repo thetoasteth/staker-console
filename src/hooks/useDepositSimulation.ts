@@ -2,7 +2,7 @@ import { getPublicClient } from "@wagmi/core";
 import { useState } from "react";
 import { useConnection, useChainId } from "wagmi";
 
-import { config } from "@/config/appkit";
+import { config } from "@/config/wagmi";
 import { getMulticallContractAddress } from "@/config/networks";
 import { DepositData } from "@/types";
 import { getContractAddress } from "@/utils/deposit";

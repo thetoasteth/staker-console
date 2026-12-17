@@ -1,3 +1,12 @@
+> [!NOTE]
+> **Pockets Edition (`pockets`)** — This fork packages **Staker Console** for [Pockets](https://github.com/runpockets/pockets) to run **fully locally with zero third-party providers** (Reown/WalletConnect Cloud removed, local EIP-6963 browser wallets + Offline Wallet flow, same-origin `/rpc/*` proxy to your own execution client, server-side `/data` persistence & caching, and a strict `connect-src 'self'` CSP).
+>
+> **Run in Pockets:** Use **New pocket → GitHub** (`thetoasteth/staker-console`), run `pockets add thetoasteth/staker-console`, or clone and run `pockets link .`.
+>
+> **Full details:** See [POCKETS_README.md](./POCKETS_README.md) (runtime variables, local-only privacy architecture, and Docker/testing guide).
+
+---
+
 # Staker Console
 
 A web-based application for managing Ethereum validators, allowing users to deposit, top-up, upgrade, consolidate, withdraw, and exit validators through an intuitive interface.

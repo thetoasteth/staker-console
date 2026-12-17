@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 import { generateWithdrawalCalldata } from "./index";
 
-vi.mock("@/config/appkit", () => ({
+vi.mock("@/config/wagmi", () => ({
   config: {},
 }));
 

@@ -1,0 +1,789 @@
+import { accessSync, constants as fsConstants, mkdirSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createCache } from "./cache.js";
+import { createStateStore } from "./state.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_DIST_DIR = path.resolve(__dirname, "..", "dist");
+
+const MAX_STATE_BODY_BYTES = 4 * 1024;
+const MAX_RPC_BODY_BYTES = 1024 * 1024;
+const MAX_RPC_BATCH_SIZE = 50;
+const MAX_UPSTREAM_BODY_BYTES = 4 * 1024 * 1024;
+const UPSTREAM_TIMEOUT_MS = 10_000;
+const RPC_TIMEOUT_MS = 30_000;
+
+const LOCAL_ONLY_CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'self'",
+  "frame-src 'none'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "style-src 'self' 'unsafe-inline'",
+  "script-src 'self' moz-extension: chrome-extension:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+].join("; ");
+
+const MIME_TYPES = Object.freeze({
+  ".css": "text/css; charset=utf-8",
+  ".gif": "image/gif",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+});
+
+// Strict allowlist of read-only deposit-backend API endpoints used by Staker Console.
+const ALLOWED_API_ROUTES = [
+  { pattern: /^\/v1\/head$/, ttlMs: 15_000 },
+  { pattern: /^\/v1\/validators\/0x[0-9a-fA-F]{40}$/, ttlMs: 20_000 },
+  { pattern: /^\/v1\/validator\/0x[0-9a-fA-F]{96}$/, ttlMs: 60_000 },
+  { pattern: /^\/v1\/builders\/0x[0-9a-fA-F]{40}$/, ttlMs: 20_000 },
+  { pattern: /^\/v1\/builder\/0x[0-9a-fA-F]{96}$/, ttlMs: 60_000 },
+];
+
+// Strict allowlist of Ethereum execution JSON-RPC methods used by Staker Console.
+// Administrative/node-control methods (admin_*, debug_*, personal_*, eth_accounts, etc.) are rejected.
+export const ALLOWED_RPC_METHODS = new Set([
+  "eth_blockNumber",
+  "eth_call",
+  "eth_chainId",
+  "eth_estimateGas",
+  "eth_feeHistory",
+  "eth_gasPrice",
+  "eth_getBalance",
+  "eth_getBlockByNumber",
+  "eth_getCode",
+  "eth_getStorageAt",
+  "eth_getTransactionCount",
+  "eth_getTransactionReceipt",
+  "eth_maxPriorityFeePerGas",
+  "eth_sendRawTransaction",
+  "net_version",
+]);
+
+function cleanEnvValue(value) {
+  if (typeof value !== "string") return "";
+  return value.trim();
+}
+
+function normalizeHttpUrl(raw) {
+  const trimmed = cleanEnvValue(raw);
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return "";
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+export function resolveRuntimeSettings(env = process.env) {
+  const hoodiApiUrl =
+    normalizeHttpUrl(env.VITE_HOODI_API_URL) ||
+    normalizeHttpUrl(env.HOODI_API_URL);
+  const mainnetApiUrl =
+    normalizeHttpUrl(env.VITE_MAINNET_API_URL) ||
+    normalizeHttpUrl(env.MAINNET_API_URL);
+  const hoodiRpcUrl =
+    normalizeHttpUrl(env.HOODI_RPC_URL) ||
+    normalizeHttpUrl(env.VITE_HOODI_RPC_URL);
+  const mainnetRpcUrl =
+    normalizeHttpUrl(env.MAINNET_RPC_URL) ||
+    normalizeHttpUrl(env.VITE_MAINNET_RPC_URL);
+  const hoodiAppUrl = normalizeHttpUrl(env.VITE_HOODI_APP_URL);
+  const mainnetAppUrl = normalizeHttpUrl(env.VITE_MAINNET_APP_URL);
+
+  return {
+    hoodiApiUrl,
+    mainnetApiUrl,
+    hoodiRpcUrl,
+    mainnetRpcUrl,
+    hoodiAppUrl,
+    mainnetAppUrl,
+    hoodiEnabled: Boolean(hoodiApiUrl || hoodiAppUrl),
+    mainnetEnabled: Boolean(mainnetApiUrl || mainnetAppUrl),
+    hoodiRpcEnabled: Boolean(hoodiRpcUrl),
+    mainnetRpcEnabled: Boolean(mainnetRpcUrl),
+  };
+}
+
+export function buildUpstreamApiUrl(baseUrl, apiSubpath) {
+  const parsed = new URL(baseUrl);
+  const basePath = parsed.pathname.replace(/\/+$/, "");
+  const prefix = basePath === "" ? "/api" : basePath;
+  parsed.pathname = `${prefix}${apiSubpath}`;
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+export function matchAllowedApiRoute(subpath) {
+  for (const route of ALLOWED_API_ROUTES) {
+    if (route.pattern.test(subpath)) {
+      return route;
+    }
+  }
+  return null;
+}
+
+export function validateJsonRpcPayload(payload) {
+  const items = Array.isArray(payload) ? payload : [payload];
+  if (items.length === 0 || items.length > MAX_RPC_BATCH_SIZE) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: `JSON-RPC batch must contain between 1 and ${MAX_RPC_BATCH_SIZE} requests`,
+    };
+  }
+
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: "Each JSON-RPC request must be an object",
+      };
+    }
+    if (typeof item.method !== "string" || item.method.length === 0) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: "JSON-RPC request missing valid method",
+      };
+    }
+    if (!ALLOWED_RPC_METHODS.has(item.method)) {
+      return {
+        ok: false,
+        statusCode: 403,
+        error: `JSON-RPC method not allowed: ${item.method}`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+function defaultHeaders(extra = {}) {
+  return {
+    "Content-Security-Policy": LOCAL_ONLY_CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    ...extra,
+  };
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}, headOnly = false) {
+  const body = JSON.stringify(payload);
+  res.writeHead(
+    statusCode,
+    defaultHeaders({
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Length": Buffer.byteLength(body),
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    }),
+  );
+  res.end(headOnly ? undefined : body);
+}
+
+function sendText(
+  res,
+  statusCode,
+  text,
+  contentType = "text/plain; charset=utf-8",
+  extraHeaders = {},
+  headOnly = false,
+) {
+  res.writeHead(
+    statusCode,
+    defaultHeaders({
+      "Content-Type": contentType,
+      "Content-Length": Buffer.byteLength(text),
+      ...extraHeaders,
+    }),
+  );
+  res.end(headOnly ? undefined : text);
+}
+
+function isSameOriginWrite(req) {
+  const secFetchSite = req.headers["sec-fetch-site"];
+  if (
+    typeof secFetchSite === "string" &&
+    secFetchSite !== "same-origin" &&
+    secFetchSite !== "none"
+  ) {
+    return false;
+  }
+
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  if (
+    typeof origin === "string" &&
+    origin.length > 0 &&
+    typeof host === "string"
+  ) {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost !== host) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+async function readJsonBody(req, maxBytes, { allowArray = false } = {}) {
+  const contentType = String(req.headers["content-type"] || "").toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    const err = new Error("Content-Type must be application/json");
+    err.statusCode = 415;
+    throw err;
+  }
+
+  const chunks = [];
+  let total = 0;
+
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const err = new Error("Request body too large");
+      err.statusCode = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
+
+  const raw = Buffer.concat(chunks).toString("utf8");
+  try {
+    const parsed = JSON.parse(raw);
+    const isValidContainer = allowArray
+      ? Boolean(parsed && typeof parsed === "object")
+      : Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+    if (!isValidContainer) {
+      const err = new Error(
+        allowArray
+          ? "JSON body must be an object or array"
+          : "JSON body must be an object",
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+    return { parsed, raw };
+  } catch (err) {
+    if (err.statusCode) throw err;
+    const parseErr = new Error("Invalid JSON body");
+    parseErr.statusCode = 400;
+    throw parseErr;
+  }
+}
+
+async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl }) {
+  const gateway = cleanEnvValue(gatewayUrl);
+  let targetUrl;
+
+  if (gateway) {
+    const parsedEndpoint = new URL(endpoint);
+    if (parsedEndpoint.protocol !== "https:") {
+      const err = new Error("Preview HTTPS gateway only allows HTTPS endpoints");
+      err.statusCode = 502;
+      throw err;
+    }
+    const gw = new URL("/fetch", gateway);
+    gw.searchParams.set("url", endpoint);
+    targetUrl = gw.toString();
+  } else {
+    targetUrl = endpoint;
+  }
+
+  const response = await fetchImpl(targetUrl, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "staker-console-pocket/1.0",
+    },
+    redirect: "error",
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length > MAX_UPSTREAM_BODY_BYTES) {
+    const err = new Error("Upstream response exceeded size limit");
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const body = buffer.toString("utf8");
+  const contentType =
+    response.headers.get("content-type") || "application/json; charset=utf-8";
+
+  if (response.status >= 500) {
+    const err = new Error(`Upstream returned HTTP ${response.status}`);
+    err.statusCode = 502;
+    throw err;
+  }
+
+  return {
+    status: response.status,
+    contentType,
+    body,
+    cacheable: response.status === 200,
+  };
+}
+
+async function forwardJsonRpc(rpcUrl, rawBody, { fetchImpl }) {
+  const response = await fetchImpl(rpcUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": "staker-console-pocket/1.0",
+    },
+    body: rawBody,
+    redirect: "error",
+    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+  });
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length > MAX_UPSTREAM_BODY_BYTES) {
+    const err = new Error("RPC response exceeded size limit");
+    err.statusCode = 502;
+    throw err;
+  }
+
+  const contentType =
+    response.headers.get("content-type") || "application/json; charset=utf-8";
+
+  return {
+    status: response.status,
+    contentType,
+    body: buffer,
+  };
+}
+
+function serializeRuntimeConfigScript(settings) {
+  const publicConfig = {
+    hoodiEnabled: settings.hoodiEnabled,
+    mainnetEnabled: settings.mainnetEnabled,
+    hoodiRpcEnabled: settings.hoodiRpcEnabled,
+    mainnetRpcEnabled: settings.mainnetRpcEnabled,
+    hoodiAppUrl: settings.hoodiAppUrl,
+    mainnetAppUrl: settings.mainnetAppUrl,
+  };
+  const safeJson = JSON.stringify(publicConfig).replace(/</g, "\\u003c");
+  return `window.__STAKER_CONSOLE_CONFIG__ = Object.freeze(${safeJson});\n`;
+}
+
+function resolveStaticPath(distDir, pathname) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+
+  if (
+    decoded.includes("\0") ||
+    decoded.includes("\\") ||
+    decoded.split("/").includes("..")
+  ) {
+    return null;
+  }
+
+  const normalized = path.posix.normalize(decoded);
+  if (normalized.startsWith("..") || normalized.includes("/../")) {
+    return null;
+  }
+
+  const rel = normalized.replace(/^\/+/, "");
+  const resolved = path.resolve(distDir, rel);
+  const distPrefix = distDir.endsWith(path.sep) ? distDir : `${distDir}${path.sep}`;
+
+  if (resolved !== distDir && !resolved.startsWith(distPrefix)) {
+    return null;
+  }
+  return resolved;
+}
+
+async function serveFile(res, filePath, { cacheControl, headOnly }) {
+  const data = await readFile(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || "application/octet-stream";
+
+  res.writeHead(
+    200,
+    defaultHeaders({
+      "Content-Type": contentType,
+      "Content-Length": data.length,
+      "Cache-Control": cacheControl,
+    }),
+  );
+  res.end(headOnly ? undefined : data);
+}
+
+export function createAppServer(options = {}) {
+  const env = options.env || process.env;
+  const distDir = path.resolve(options.distDir || DEFAULT_DIST_DIR);
+  const dataDir = path.resolve(options.dataDir || env.DATA_DIR || "/data");
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(path.join(dataDir, "cache"), { recursive: true });
+
+  const cache = createCache({ dataDir });
+  const stateStore = createStateStore({ dataDir });
+  const settings = resolveRuntimeSettings(env);
+
+  function checkDataDirWritable() {
+    try {
+      accessSync(dataDir, fsConstants.R_OK | fsConstants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const method = req.method || "GET";
+    const headOnly = method === "HEAD";
+
+    const rawPath = (req.url || "/").split("?")[0];
+    if (
+      /(?:^|\/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|$)/i.test(rawPath) ||
+      /%00|%5c|\\/i.test(rawPath)
+    ) {
+      sendText(res, 400, "Bad Request", "text/plain; charset=utf-8", {}, headOnly);
+      return;
+    }
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    } catch {
+      sendJson(res, 400, { error: "Malformed request URL" }, {}, headOnly);
+      return;
+    }
+
+    const { pathname } = parsedUrl;
+
+    try {
+      // 1. Health endpoint
+      if (pathname === "/health") {
+        if (method !== "GET" && method !== "HEAD") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD" }, headOnly);
+          return;
+        }
+        const dataWritable = checkDataDirWritable();
+        sendJson(
+          res,
+          dataWritable ? 200 : 503,
+          {
+            status: dataWritable ? "ok" : "degraded",
+            service: "staker-console",
+            dataDirWritable: dataWritable,
+            networks: {
+              hoodi: settings.hoodiEnabled,
+              mainnet: settings.mainnetEnabled,
+            },
+            rpc: {
+              hoodi: settings.hoodiRpcEnabled,
+              mainnet: settings.mainnetRpcEnabled,
+            },
+            configured: Boolean(settings.hoodiEnabled || settings.mainnetEnabled),
+          },
+          {},
+          headOnly,
+        );
+        return;
+      }
+
+      // 2. Runtime configuration script for SPA
+      if (pathname === "/runtime-config.js") {
+        if (method !== "GET" && method !== "HEAD") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD" }, headOnly);
+          return;
+        }
+        sendText(
+          res,
+          200,
+          serializeRuntimeConfigScript(settings),
+          "application/javascript; charset=utf-8",
+          { "Cache-Control": "no-store" },
+          headOnly,
+        );
+        return;
+      }
+
+      // 3. Persistent app state under DATA_DIR/state.json
+      if (pathname === "/api/state") {
+        if (method === "GET" || method === "HEAD") {
+          const state = await stateStore.read();
+          sendJson(res, 200, state, {}, headOnly);
+          return;
+        }
+        if (method === "PUT") {
+          if (!isSameOriginWrite(req)) {
+            sendJson(res, 403, { error: "Cross-origin state update rejected" });
+            return;
+          }
+          const { parsed } = await readJsonBody(req, MAX_STATE_BODY_BYTES);
+          const updated = await stateStore.update(parsed);
+          sendJson(res, 200, updated);
+          return;
+        }
+        sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD, PUT" }, headOnly);
+        return;
+      }
+
+      // 4. Same-origin JSON-RPC proxy to the user's local/self-hosted execution client
+      if (pathname === "/rpc/hoodi" || pathname === "/rpc/mainnet") {
+        if (method !== "POST") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "POST" }, headOnly);
+          return;
+        }
+        if (!isSameOriginWrite(req)) {
+          sendJson(res, 403, { error: "Cross-origin RPC request rejected" });
+          return;
+        }
+
+        const isHoodi = pathname === "/rpc/hoodi";
+        const networkKey = isHoodi ? "hoodi" : "mainnet";
+        const rpcUrl = isHoodi ? settings.hoodiRpcUrl : settings.mainnetRpcUrl;
+        if (!rpcUrl) {
+          sendJson(res, 503, {
+            error: `${networkKey} local execution RPC URL is not configured`,
+          });
+          return;
+        }
+
+        const { parsed, raw } = await readJsonBody(req, MAX_RPC_BODY_BYTES, {
+          allowArray: true,
+        });
+        const validation = validateJsonRpcPayload(parsed);
+        if (!validation.ok) {
+          sendJson(res, validation.statusCode, { error: validation.error });
+          return;
+        }
+
+        try {
+          const rpcResult = await forwardJsonRpc(rpcUrl, raw, { fetchImpl });
+          res.writeHead(
+            rpcResult.status,
+            defaultHeaders({
+              "Content-Type": rpcResult.contentType,
+              "Content-Length": rpcResult.body.length,
+              "Cache-Control": "no-store",
+            }),
+          );
+          res.end(rpcResult.body);
+        } catch {
+          sendJson(res, 502, {
+            error: `Failed to reach configured ${networkKey} execution RPC`,
+          });
+        }
+        return;
+      }
+
+      if (pathname === "/rpc" || pathname.startsWith("/rpc/")) {
+        sendJson(res, 404, { error: "RPC route not found" }, {}, headOnly);
+        return;
+      }
+
+      // 5. Read-only deposit-backend proxy with DATA_DIR cache
+      if (pathname.startsWith("/api/hoodi/") || pathname.startsWith("/api/mainnet/")) {
+        if (method !== "GET" && method !== "HEAD") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD" }, headOnly);
+          return;
+        }
+
+        const isHoodi = pathname.startsWith("/api/hoodi/");
+        const networkKey = isHoodi ? "hoodi" : "mainnet";
+        const baseUrl = isHoodi ? settings.hoodiApiUrl : settings.mainnetApiUrl;
+        if (!baseUrl) {
+          sendJson(
+            res,
+            503,
+            { error: `${networkKey} deposit-backend API URL is not configured` },
+            {},
+            headOnly,
+          );
+          return;
+        }
+
+        const subpath = pathname.slice(isHoodi ? "/api/hoodi".length : "/api/mainnet".length);
+        const route = matchAllowedApiRoute(subpath);
+        if (!route) {
+          sendJson(res, 404, { error: "Unknown API endpoint" }, {}, headOnly);
+          return;
+        }
+
+        const upstreamUrl = buildUpstreamApiUrl(baseUrl, subpath);
+        const cacheKey = `${networkKey}:${subpath.toLowerCase()}`;
+
+        try {
+          const result = await cache.getOrFetch(cacheKey, route.ttlMs, () =>
+            fetchUpstream(upstreamUrl, {
+              gatewayUrl: env.POCKETS_HTTPS_GATEWAY,
+              fetchImpl,
+            }),
+          );
+          const payload = Buffer.from(result.body, "utf8");
+          res.writeHead(
+            result.status,
+            defaultHeaders({
+              "Content-Type": result.contentType,
+              "Content-Length": payload.length,
+              "Cache-Control": "no-store",
+              "X-Cache": result.cacheStatus,
+            }),
+          );
+          res.end(headOnly ? undefined : payload);
+        } catch {
+          sendJson(
+            res,
+            502,
+            { error: `Failed to reach ${networkKey} deposit-backend upstream` },
+            {},
+            headOnly,
+          );
+        }
+        return;
+      }
+
+      // Reject unknown /api/* routes explicitly instead of falling back to index.html
+      if (pathname === "/api" || pathname.startsWith("/api/")) {
+        sendJson(res, 404, { error: "API route not found" }, {}, headOnly);
+        return;
+      }
+
+      // 6. Static asset & SPA serving from dist/
+      if (method !== "GET" && method !== "HEAD") {
+        sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD" }, headOnly);
+        return;
+      }
+
+      const candidate = resolveStaticPath(distDir, pathname);
+      if (!candidate) {
+        sendText(res, 400, "Bad Request", "text/plain; charset=utf-8", {}, headOnly);
+        return;
+      }
+
+      if (pathname !== "/") {
+        try {
+          const info = await stat(candidate);
+          if (info.isFile()) {
+            const isImmutableAsset = pathname.startsWith("/assets/");
+            await serveFile(res, candidate, {
+              cacheControl: isImmutableAsset
+                ? "public, max-age=31536000, immutable"
+                : "public, max-age=3600",
+              headOnly,
+            });
+            return;
+          }
+        } catch {
+          // Fall through to SPA index.html for client-side routes
+        }
+      }
+
+      const indexPath = path.join(distDir, "index.html");
+      try {
+        await serveFile(res, indexPath, {
+          cacheControl: "no-cache",
+          headOnly,
+        });
+      } catch {
+        sendJson(
+          res,
+          503,
+          { error: "Frontend build not found in dist/. Run npm run build first." },
+          {},
+          headOnly,
+        );
+      }
+    } catch (err) {
+      const statusCode =
+        err && typeof err.statusCode === "number" ? err.statusCode : 500;
+      const message =
+        statusCode >= 500 ? "Internal server error" : err.message || "Request error";
+      sendJson(res, statusCode, { error: message }, {}, headOnly);
+    }
+  });
+
+  return {
+    server,
+    cache,
+    stateStore,
+    settings,
+    dataDir,
+    distDir,
+  };
+}
+
+export function startServer(options = {}) {
+  const env = options.env || process.env;
+  const host = options.host || env.HOST || "0.0.0.0";
+  const rawPort = options.port !== undefined ? options.port : env.PORT ?? "8080";
+  const port = Number(rawPort);
+
+  const app = createAppServer(options);
+
+  return new Promise((resolve, reject) => {
+    app.server.once("error", reject);
+    app.server.listen(port, host, () => {
+      app.server.off("error", reject);
+      const addr = app.server.address();
+      resolve({
+        ...app,
+        host,
+        port: typeof addr === "object" && addr ? addr.port : port,
+      });
+    });
+  });
+}
+
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  startServer()
+    .then(({ server, host, port, dataDir }) => {
+      console.log(`Staker Console listening on http://${host}:${port} (data: ${dataDir})`);
+
+      const shutdown = (signal) => {
+        console.log(`Received ${signal}, shutting down gracefully...`);
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(1), 5000).unref();
+      };
+
+      process.on("SIGTERM", () => shutdown("SIGTERM"));
+      process.on("SIGINT", () => shutdown("SIGINT"));
+    })
+    .catch((err) => {
+      console.error("Failed to start Staker Console server:", err);
+      process.exit(1);
+    });
+}

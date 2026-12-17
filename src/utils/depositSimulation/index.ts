@@ -85,10 +85,8 @@ export const simulateDepositBatch = async (
   try {
     const pending: Promise<{ result: unknown }>[] = [];
 
-    // We currently use walletconnect rpc to simulate transactions. They have a
-    // limit to payload size of about ~12 deposits. We are forced to breakup these
-    // transactions into batches of 10 to get around this limitation. There doesn't
-    // seem to be any rate limit restriction.
+    // Break deposit simulations into batches of 10 so individual JSON-RPC
+    // eth_call payloads stay well within execution node size limits.
     for (let i = 0; i < depositData.length; i += MAX_CALLS_PER_SIMULATION) {
       const calls = depositData
         .slice(i, i + MAX_CALLS_PER_SIMULATION)

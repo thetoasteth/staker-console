@@ -170,7 +170,16 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
             "Chain not found when attempting to get the provider",
           );
         }
-        const publicClient = createPublicClient({ chain, transport: http() });
+        const rpcUrl = chain.rpcUrls.default.http[0];
+        if (!rpcUrl) {
+          throw new Error(
+            `No local RPC endpoint configured for ${chain.name}`,
+          );
+        }
+        const publicClient = createPublicClient({
+          chain,
+          transport: http(rpcUrl),
+        });
         return getProvider(publicClient);
       },
     };

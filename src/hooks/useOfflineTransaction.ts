@@ -3,7 +3,7 @@ import { parseTransaction, recoverTransactionAddress } from "viem";
 import { useConnection, useWaitForTransactionReceipt } from "wagmi";
 import { getPublicClient } from "wagmi/actions";
 
-import { wagmiAdapter } from "@/config/appkit";
+import { config } from "@/config/wagmi";
 import { OfflineTransactionDetails } from "@/types";
 
 export const useOfflineTransaction = () => {
@@ -22,7 +22,6 @@ export const useOfflineTransaction = () => {
     hash: `0x${string}`,
     offlineData: OfflineTransactionDetails,
   ): Promise<`0x${string}`> => {
-    const config = wagmiAdapter.wagmiConfig;
     const client = getPublicClient(config);
     if (!client) {
       throw new Error("Failed to get public client");

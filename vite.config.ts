@@ -58,16 +58,40 @@ export default defineConfig(({ command, mode }) => {
     server: {
       port: 3001,
       proxy: {
-        '/api/hoodi': {
-          target: env.VITE_HOODI_API_URL,
-          changeOrigin: true,
-          secure: true,
-        },
-        '/api/mainnet': {
-          target: env.VITE_MAINNET_API_URL,
-          changeOrigin: true,
-          secure: true,
-        },
+        ...(env.VITE_HOODI_API_URL
+          ? {
+              '/api/hoodi': {
+                target: env.VITE_HOODI_API_URL,
+                changeOrigin: true,
+              },
+            }
+          : {}),
+        ...(env.VITE_MAINNET_API_URL
+          ? {
+              '/api/mainnet': {
+                target: env.VITE_MAINNET_API_URL,
+                changeOrigin: true,
+              },
+            }
+          : {}),
+        ...(env.VITE_HOODI_RPC_URL
+          ? {
+              '/rpc/hoodi': {
+                target: env.VITE_HOODI_RPC_URL,
+                changeOrigin: true,
+                rewrite: () => '',
+              },
+            }
+          : {}),
+        ...(env.VITE_MAINNET_RPC_URL
+          ? {
+              '/rpc/mainnet': {
+                target: env.VITE_MAINNET_RPC_URL,
+                changeOrigin: true,
+                rewrite: () => '',
+              },
+            }
+          : {}),
       },
     },
     test: {

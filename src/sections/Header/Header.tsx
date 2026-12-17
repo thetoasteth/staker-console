@@ -1,18 +1,42 @@
 "use client";
 
+import {
+  Check,
+  ContentCopy,
+  ExpandMore,
+  Logout,
+} from "@mui/icons-material";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Divider from "@mui/material/Divider";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
 import React, { useEffect, useState } from "react";
-import { useConnection, useSwitchChain } from "wagmi";
+import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 
 import { Network } from "@/config/networks";
-import { useAppKitBalanceRefresh } from "@/hooks/useAppKitBalanceRefresh";
+import { runtimeConfig } from "@/config/runtimeConfig";
+import { networks } from "@/config/wagmi";
+import { useConnectedBalance } from "@/hooks/useConnectedBalance";
+
+const shortenAddress = (addr: string): string =>
+  `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
 const Header: React.FC = () => {
-  const { chainId, isConnected } = useConnection();
+  const { address, chainId, connector, isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
+  const { mutate: disconnect } = useDisconnect();
+  const { balance, isLoading: balanceLoading } = useConnectedBalance();
+
   const [loaded, setLoaded] = useState<boolean>(false);
-  useAppKitBalanceRefresh();
+  const [networkMenuAnchor, setNetworkMenuAnchor] =
+    useState<null | HTMLElement>(null);
+  const [accountMenuAnchor, setAccountMenuAnchor] =
+    useState<null | HTMLElement>(null);
+  const [copied, setCopied] = useState<boolean>(false);
 
   // Checks if the network has changed and will redirect the user to a domain-specific URL if
   // provided via env. We also have to check this network isn't selected on app initialization
@@ -22,18 +46,15 @@ const Header: React.FC = () => {
       return;
     }
 
-    if (Network.Hoodi === chainId && import.meta.env.VITE_HOODI_APP_URL) {
+    if (Network.Hoodi === chainId && runtimeConfig.hoodiAppUrl) {
       if (loaded) {
-        window.location.href = import.meta.env.VITE_HOODI_APP_URL;
+        window.location.href = runtimeConfig.hoodiAppUrl;
       } else {
         switchChain({ chainId: Network.Mainnet });
       }
-    } else if (
-      Network.Mainnet === chainId &&
-      import.meta.env.VITE_MAINNET_APP_URL
-    ) {
+    } else if (Network.Mainnet === chainId && runtimeConfig.mainnetAppUrl) {
       if (loaded) {
-        window.location.href = import.meta.env.VITE_MAINNET_APP_URL;
+        window.location.href = runtimeConfig.mainnetAppUrl;
       } else {
         switchChain({ chainId: Network.Hoodi });
       }
@@ -43,6 +64,39 @@ const Header: React.FC = () => {
     // eslint-disable-next-line @eslint-react/exhaustive-deps -- this effect performs a hard redirect, so it must run only on a chainId/loaded change and never on a switchChain identity change
   }, [chainId, loaded]);
 
+  const activeNetwork = networks.find((n) => n.id === chainId);
+  const activeNetworkLabel = activeNetwork?.name ?? `Chain ${chainId ?? ""}`;
+  const isOfflineWallet = connector?.id === "offline";
+
+  const handleSelectNetwork = (targetChainId: number) => {
+    setNetworkMenuAnchor(null);
+    if (targetChainId !== chainId) {
+      switchChain({ chainId: targetChainId });
+    }
+  };
+
+  const handleCopyAddress = async () => {
+    if (!address) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
+  const handleDisconnect = () => {
+    setAccountMenuAnchor(null);
+    disconnect();
+  };
+
+  const formattedBalance = balanceLoading
+    ? "…"
+    : `${balance.decimalPlaces(4).toString()} ETH`;
+
   return (
     <Box className="flex h-16 items-center justify-between border-b border-divider bg-[#171717] px-3">
       <Box className="flex items-center">
@@ -50,11 +104,90 @@ const Header: React.FC = () => {
           Staker Console
         </Typography>
       </Box>
-      <Box className="flex items-center gap-4">
+      <Box className="flex items-center gap-3">
         {isConnected && (
           <>
-            <appkit-network-button />
-            <appkit-account-button />
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              endIcon={networks.length > 1 ? <ExpandMore /> : undefined}
+              onClick={
+                networks.length > 1
+                  ? (e) => setNetworkMenuAnchor(e.currentTarget)
+                  : undefined
+              }
+              sx={{
+                textTransform: "none",
+                cursor: networks.length > 1 ? "pointer" : "default",
+              }}
+            >
+              {activeNetworkLabel}
+            </Button>
+            <Menu
+              anchorEl={networkMenuAnchor}
+              open={Boolean(networkMenuAnchor)}
+              onClose={() => setNetworkMenuAnchor(null)}
+            >
+              {networks.map((network) => (
+                <MenuItem
+                  key={network.id}
+                  selected={network.id === chainId}
+                  onClick={() => handleSelectNetwork(network.id)}
+                >
+                  <ListItemText>{network.name}</ListItemText>
+                </MenuItem>
+              ))}
+            </Menu>
+
+            {address && (
+              <>
+                <Button
+                  variant="outlined"
+                  color="primary"
+                  size="small"
+                  endIcon={<ExpandMore />}
+                  onClick={(e) => setAccountMenuAnchor(e.currentTarget)}
+                  sx={{ textTransform: "none" }}
+                >
+                  <Box className="flex items-center gap-2">
+                    <span>{formattedBalance}</span>
+                    <span className="opacity-50">|</span>
+                    <span>{shortenAddress(address)}</span>
+                    {isOfflineWallet && (
+                      <span className="rounded bg-[#333333] px-1.5 py-0.5 text-xs">
+                        Offline
+                      </span>
+                    )}
+                  </Box>
+                </Button>
+                <Menu
+                  anchorEl={accountMenuAnchor}
+                  open={Boolean(accountMenuAnchor)}
+                  onClose={() => setAccountMenuAnchor(null)}
+                >
+                  <MenuItem onClick={handleCopyAddress}>
+                    <ListItemIcon>
+                      {copied ? (
+                        <Check fontSize="small" />
+                      ) : (
+                        <ContentCopy fontSize="small" />
+                      )}
+                    </ListItemIcon>
+                    <ListItemText>
+                      {copied ? "Copied!" : "Copy Address"}
+                    </ListItemText>
+                  </MenuItem>
+                  <Divider />
+                  <MenuItem onClick={handleDisconnect}>
+                    <ListItemIcon>
+                      <Logout fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText>Disconnect</ListItemText>
+                  </MenuItem>
+                </Menu>
+              </>
+            )}
           </>
         )}
       </Box>

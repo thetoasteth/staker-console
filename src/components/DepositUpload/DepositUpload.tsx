@@ -5,6 +5,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useChainId, useSwitchChain } from "wagmi";
 
 import { getChainName, Network } from "@/config/networks";
+import { runtimeConfig } from "@/config/runtimeConfig";
 import { DepositData } from "@/types";
 import { ChainMismatchError, verifyDepositFile } from "@/utils/deposit";
 
@@ -97,13 +98,10 @@ export const DepositUpload: React.FC<DepositUploadProps> = ({
   };
 
   const changeNetwork = (chainId: number) => {
-    if (Network.Hoodi === chainId && import.meta.env.VITE_HOODI_APP_URL) {
-      window.location.href = import.meta.env.VITE_HOODI_APP_URL;
-    } else if (
-      Network.Mainnet === chainId &&
-      import.meta.env.VITE_MAINNET_APP_URL
-    ) {
-      window.location.href = import.meta.env.VITE_MAINNET_APP_URL;
+    if (Network.Hoodi === chainId && runtimeConfig.hoodiAppUrl) {
+      window.location.href = runtimeConfig.hoodiAppUrl;
+    } else if (Network.Mainnet === chainId && runtimeConfig.mainnetAppUrl) {
+      window.location.href = runtimeConfig.mainnetAppUrl;
     } else {
       switchChain(
         { chainId: chainId },

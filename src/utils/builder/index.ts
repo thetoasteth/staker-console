@@ -1,7 +1,7 @@
 import { getPublicClient } from "@wagmi/core";
 import BigNumber from "bignumber.js";
 
-import { config } from "@/config/appkit";
+import { config } from "@/config/wagmi";
 import {
   getBuilderDepositContractAddress,
   getBuilderExitContractAddress,
