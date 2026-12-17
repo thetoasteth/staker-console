@@ -99,4 +99,4 @@ docker run -p 8080:8080 \
 This fork stays easy to merge with [ethstaker/staker-console](https://github.com/ethstaker/staker-console):
 
 - **Core validator flows untouched** — deposit, top-up, upgrade, consolidation, withdrawal, builder, and offline signing logic remain aligned with upstream.
-- **Upstream `README.md` preserved** — the original upstream README remains intact below the top Pockets Edition callout banner.
+- **Upstream documentation linked clearly** — [README.md](./README.md) removes outdated Reown/AppKit setup steps and links directly to [ethstaker/staker-console](https://github.com/ethstaker/staker-console#readme) for upstream docs.
