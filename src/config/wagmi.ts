@@ -11,9 +11,7 @@ import { injected } from "wagmi/connectors";
 
 import { runtimeConfig } from "./runtimeConfig";
 
-const getLocalRpcUrl = (
-  networkPath: "/rpc/mainnet" | "/rpc/hoodi",
-): string => {
+const getLocalRpcUrl = (networkPath: "/rpc/mainnet" | "/rpc/hoodi"): string => {
   if (typeof window !== "undefined" && window.location?.origin) {
     return `${window.location.origin}${networkPath}`;
   }
@@ -53,48 +51,37 @@ export const networks: [Chain, ...Chain[]] =
     ? (definedNetworks as [Chain, ...Chain[]])
     : [localHoodi];
 
-const getWindowEthereum = (): EIP1193Provider | undefined => {
-  if (typeof window === "undefined") {
-    return undefined;
-  }
-  return (window as Window & { ethereum?: EIP1193Provider }).ethereum;
-};
+export const hasLocalRpc = (id: number) =>
+  id === localMainnet.id
+    ? runtimeConfig.mainnetRpcEnabled
+    : id === localHoodi.id && runtimeConfig.hoodiRpcEnabled;
 
 const createBrowserWalletTransport = (
-  networkLabel: string,
+  chain: Chain,
   envVarName: string,
   getConfig: () => Config,
 ): Transport =>
   custom({
-    async request({
-      method,
-      params,
-    }: {
-      method: string;
-      params?: unknown;
-    }) {
+    async request({ method, params }: { method: string; params?: unknown }) {
       const currentConfig = getConfig();
       const activeUid = currentConfig.state.current;
       const activeConnection = activeUid
         ? currentConfig.state.connections.get(activeUid)
         : undefined;
 
-      if (activeConnection && activeConnection.connector.id !== "offline") {
+      if (
+        activeConnection?.chainId === chain.id &&
+        activeConnection.connector.id !== "offline"
+      ) {
         const provider = (await activeConnection.connector.getProvider()) as
-          | EIP1193Provider
-          | undefined;
+          EIP1193Provider | undefined;
         if (provider?.request) {
           return provider.request({ method, params } as never);
         }
       }
 
-      const injectedProvider = getWindowEthereum();
-      if (injectedProvider?.request) {
-        return injectedProvider.request({ method, params } as never);
-      }
-
       throw new Error(
-        `No local ${networkLabel} RPC configured. Set ${envVarName} or connect a browser wallet.`,
+        `No local ${chain.name} RPC configured. Set ${envVarName} or connect a browser wallet.`,
       );
     },
   });
@@ -108,7 +95,7 @@ const buildTransport = (
   if (rpcEnabled) {
     return http(getLocalRpcUrl(networkPath));
   }
-  return createBrowserWalletTransport(chain.name, envVarName, () => config);
+  return createBrowserWalletTransport(chain, envVarName, () => config);
 };
 
 export const config: Config = createConfig({

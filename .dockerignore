@@ -1,4 +1,19 @@
-node_modules
-dist
+# Keep the container build context minimal.
 .git
+.env
+.env.*
+credentials.json
+id_rsa
+id_ed25519
+id_ecdsa
+*.pem
+*.key
+*.p12
+*.pfx
+data
+dist
+node_modules
+test
+venv
+__pycache__
 *.log

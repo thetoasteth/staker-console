@@ -1,8 +1,9 @@
 import { Checkbox, FormControlLabel, Typography } from "@mui/material";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useChainId } from "wagmi";
 
-import { Queue, QueueType } from "@/types";
+import { QueueType } from "@/types";
 import { getFeeLevel } from "@/utils/queue";
 import { getQueueByType } from "@/utils/queueType";
 
@@ -10,69 +11,74 @@ import { QueueFeeWarning } from "./QueueFeeWarning";
 
 interface QueueWarningProps {
   type: QueueType;
-  onFeeAcknowledgedChange?: (acknowledged: boolean) => void;
+  onApprovedFee: (fee: bigint | undefined) => void;
 }
 
-export const QueueWarning = ({
-  type,
-  onFeeAcknowledgedChange,
-}: QueueWarningProps) => {
+export const QueueWarning = ({ type, onApprovedFee }: QueueWarningProps) => {
   const chainId = useChainId();
-  const [queue, setQueue] = useState<Queue | undefined>(undefined);
-  const [acknowledged, setAcknowledged] = useState(false);
-
-  const fetchQueue = async () => {
-    try {
-      const currentQueue = await getQueueByType(type, chainId);
-      setQueue(currentQueue);
-    } catch (error) {
-      console.error(error);
-      setQueue(undefined);
-    }
-  };
-
-  useEffect(() => {
-    if (!chainId || !type) {
-      setQueue(undefined);
-    } else {
-      fetchQueue();
-    }
-    // eslint-disable-next-line @eslint-react/exhaustive-deps -- fetch only when the chain or queue type changes; fetchQueue is re-created every render, so listing it would refetch on every render
-  }, [chainId, type]);
-
+  const [acceptedFee, setAcceptedFee] = useState<bigint>();
+  const {
+    data: queue,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: ["queueApproval", chainId, type],
+    queryFn: async () => {
+      const current = await getQueueByType(type, chainId);
+      if (!current) throw new Error("Fee unavailable");
+      return current;
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
   const requiresConfirmation =
     !!queue && getFeeLevel(queue.fee) === "excessive";
 
-  useEffect(() => {
-    setAcknowledged(false);
-  }, [queue]);
+  const acknowledged = acceptedFee !== undefined && acceptedFee === queue?.fee;
 
   useEffect(() => {
-    onFeeAcknowledgedChange?.(!requiresConfirmation || acknowledged);
-  }, [requiresConfirmation, acknowledged, onFeeAcknowledgedChange]);
+    onApprovedFee(
+      !isError && (!requiresConfirmation || acknowledged)
+        ? queue?.fee
+        : undefined,
+    );
+  }, [requiresConfirmation, acknowledged, onApprovedFee, queue, isError]);
 
-  if (!queue) {
-    return null;
-  }
+  if (isError)
+    return (
+      <button type="button" onClick={() => void refetch()}>
+        Fee unavailable. Retry lookup
+      </button>
+    );
+  if (!queue) return <Typography>Checking the current fee…</Typography>;
 
   return (
-    <QueueFeeWarning fee={queue.fee} type={type}>
-      {requiresConfirmation && (
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={acknowledged}
-              className="text-secondaryText [&.Mui-checked]:text-primary"
-              onChange={(e) => setAcknowledged(e.target.checked)}
-            />
-          }
-          label={
-            <Typography className="text-sm text-white">
-              I understand the fee is unusually high and wish to proceed anyway.
-            </Typography>
-          }
-        />
-      )}
-    </QueueFeeWarning>
+    <>
+      <Typography>
+        Maximum {type} fee per request is {queue.fee.toString()} wei.
+      </Typography>
+      <QueueFeeWarning fee={queue.fee} type={type}>
+        {requiresConfirmation && (
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={acknowledged}
+                className="text-secondaryText [&.Mui-checked]:text-primary"
+                onChange={(e) =>
+                  setAcceptedFee(e.target.checked ? queue.fee : undefined)
+                }
+              />
+            }
+            label={
+              <Typography className="text-sm text-white">
+                I understand the fee is unusually high and wish to proceed
+                anyway.
+              </Typography>
+            }
+          />
+        )}
+      </QueueFeeWarning>
+    </>
   );
 };

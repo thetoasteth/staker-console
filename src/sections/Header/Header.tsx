@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  Check,
-  ContentCopy,
-  ExpandMore,
-  Logout,
-} from "@mui/icons-material";
+import { Check, ContentCopy, ExpandMore, Logout } from "@mui/icons-material";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
@@ -111,15 +106,20 @@ const Header: React.FC = () => {
               variant="outlined"
               color="secondary"
               size="small"
-              endIcon={networks.length > 1 ? <ExpandMore /> : undefined}
+              endIcon={
+                networks.length > 1 || !activeNetwork ? (
+                  <ExpandMore />
+                ) : undefined
+              }
               onClick={
-                networks.length > 1
+                networks.length > 1 || !activeNetwork
                   ? (e) => setNetworkMenuAnchor(e.currentTarget)
                   : undefined
               }
               sx={{
                 textTransform: "none",
-                cursor: networks.length > 1 ? "pointer" : "default",
+                cursor:
+                  networks.length > 1 || !activeNetwork ? "pointer" : "default",
               }}
             >
               {activeNetworkLabel}

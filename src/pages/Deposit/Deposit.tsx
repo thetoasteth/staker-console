@@ -104,12 +104,14 @@ const Deposit: React.FC = () => {
               onConfirm={handleConfirmDeposit}
             />
 
-            <DepositProgressModal
-              depositData={depositData}
-              selectedDepositData={selectedValidators}
-              open={showProgressModal}
-              onClose={handleCloseProgressModal}
-            />
+            {showProgressModal && (
+              <DepositProgressModal
+                depositData={depositData}
+                selectedDepositData={selectedValidators}
+                open={showProgressModal}
+                onClose={handleCloseProgressModal}
+              />
+            )}
           </>
         )}
 

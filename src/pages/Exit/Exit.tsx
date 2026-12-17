@@ -1,6 +1,6 @@
 import { Box, Typography, Button } from "@mui/material";
 import React, { useState, useMemo } from "react";
-import { useConnection, useConnections } from "wagmi";
+import { useConnection } from "wagmi";
 
 import { ExitValidatorTable } from "@/components/ExitValidatorTable";
 import { Meta } from "@/components/Meta";
@@ -16,12 +16,13 @@ import { OfflineMultiModal } from "@/modals/OfflineMulti";
 import { WithdrawalEntry } from "@/types";
 
 const Exit: React.FC = () => {
-  const { address } = useConnection();
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
+  const { address } = currentConnection;
   const { allowSendMany } = useSendMany();
   const { data: validatorData } = useValidators();
   const [selectedValidators, setSelectedValidators] = useState<string[]>([]);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [maxFee, setMaxFee] = useState(0n);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [preferSync, setPreferSync] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -53,7 +54,8 @@ const Exit: React.FC = () => {
     setShowConfirmModal(true);
   };
 
-  const handleConfirmExit = () => {
+  const handleConfirmExit = (fee: bigint) => {
+    setMaxFee(fee);
     setShowConfirmModal(false);
     setCommittedTransactions(withdrawalEntries);
     setShowProgressModal(true);
@@ -153,20 +155,25 @@ const Exit: React.FC = () => {
           onUseSync={() => setPreferSync(true)}
           validators={selectedValidatorData}
         />
-      ) : isOffline ? (
-        <OfflineMultiModal
-          open={showProgressModal}
-          onClose={handleCloseProgressModal}
-          title="Offline Exit"
-          transactions={committedTransactions}
-          type="withdraw"
-        />
       ) : (
-        <ExitProgressModal
-          open={showProgressModal}
-          onClose={handleCloseProgressModal}
-          withdrawals={withdrawalEntries}
-        />
+        showProgressModal &&
+        (isOffline ? (
+          <OfflineMultiModal
+            maxFee={maxFee}
+            open={showProgressModal}
+            onClose={handleCloseProgressModal}
+            title="Offline Exit"
+            transactions={committedTransactions}
+            type="withdraw"
+          />
+        ) : (
+          <ExitProgressModal
+            maxFee={maxFee}
+            open={showProgressModal}
+            onClose={handleCloseProgressModal}
+            withdrawals={withdrawalEntries}
+          />
+        ))
       )}
 
       <ExitInfoModal

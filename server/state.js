@@ -33,8 +33,7 @@ export function createStateStore({ dataDir } = {}) {
       const offlineAddress = isValidEthAddress(parsed.offlineAddress)
         ? parsed.offlineAddress
         : null;
-      const updatedAt =
-        typeof parsed.updatedAt === "string" ? parsed.updatedAt : null;
+      const updatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : null;
       return { offlineAddress, updatedAt };
     } catch {
       return { ...DEFAULT_STATE };
@@ -63,7 +62,7 @@ export function createStateStore({ dataDir } = {}) {
       nextState.updatedAt = new Date().toISOString();
 
       const tmp = `${statePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
-      await writeFile(tmp, `${JSON.stringify(nextState, null, 2)}\n`, "utf8");
+      await writeFile(tmp, `${JSON.stringify(nextState, null, 2)}\n`, { mode: 0o600 });
       try {
         await rename(tmp, statePath);
       } catch (err) {

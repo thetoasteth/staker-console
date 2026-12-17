@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
  * Two-tier in-memory + atomic JSON disk cache stored under DATA_DIR/cache.
- * Provides TTL-aware lookups, in-flight request coalescing, and stale fallback
- * when upstream beacon/deposit-backend requests fail.
+ * Never return expired data after a failed refresh.
  */
-export function createCache({ dataDir, maxMemoryEntries = 256 } = {}) {
+export function createCache({ dataDir, maxMemoryEntries = 32, maxDiskEntries = 128 } = {}) {
   const cacheDir = path.join(dataDir, "cache");
   const memory = new Map();
   const inflight = new Map();
@@ -58,13 +57,29 @@ export function createCache({ dataDir, maxMemoryEntries = 256 } = {}) {
     }
   }
 
+  let writes = Promise.resolve();
+  async function trimDisk() {
+    const files = (await readdir(cacheDir)).filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
+    if (files.length <= maxDiskEntries) return;
+    const entries = [];
+    for (const name of files) {
+      const file = path.join(cacheDir, name);
+      entries.push({ file, time: (await stat(file)).mtimeMs });
+    }
+    entries.sort((a, b) => a.time - b.time);
+    for (const { file } of entries.slice(0, entries.length - maxDiskEntries)) {
+      await rm(file, { force: true });
+    }
+  }
+
   async function writeDisk(key, entry) {
     await ensureDir();
     const target = filePathFor(key);
     const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
-    await writeFile(tmp, JSON.stringify(entry), "utf8");
     try {
+      await writeFile(tmp, JSON.stringify(entry), { mode: 0o600 });
       await rename(tmp, target);
+      await trimDisk();
     } catch (err) {
       await rm(tmp, { force: true }).catch(() => {});
       throw err;
@@ -97,11 +112,9 @@ export function createCache({ dataDir, maxMemoryEntries = 256 } = {}) {
       fetchedAt: Date.now(),
     };
     rememberInMemory(key, entry);
-    try {
-      await writeDisk(key, entry);
-    } catch {
-      // Disk write errors should not break live reads; in-memory entry remains available.
-    }
+    // Serialize writes so pruning can't race another rename.
+    writes = writes.then(() => writeDisk(key, entry)).catch(() => {});
+    await writes;
     return entry;
   }
 
@@ -129,11 +142,6 @@ export function createCache({ dataDir, maxMemoryEntries = 256 } = {}) {
           fetchedAt: Date.now(),
           cacheStatus: "BYPASS",
         };
-      } catch (err) {
-        if (existing) {
-          return { ...existing, cacheStatus: "STALE" };
-        }
-        throw err;
       } finally {
         inflight.delete(key);
       }

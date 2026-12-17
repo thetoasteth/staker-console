@@ -20,7 +20,14 @@ export const QueueFeeWarning = ({
   const level = getFeeLevel(fee);
 
   if (level === "normal") {
-    return null;
+    return children ? (
+      <>
+        <Typography>
+          Current {type} fee is {fee.toString()} wei.
+        </Typography>
+        {children}
+      </>
+    ) : null;
   }
 
   const total =

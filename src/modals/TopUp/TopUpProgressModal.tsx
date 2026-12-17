@@ -3,7 +3,7 @@ import BigNumber from "bignumber.js";
 import { Buffer } from "buffer";
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useChainId, useConnections } from "wagmi";
+import { useChainId, useConnection } from "wagmi";
 
 import { DepositSimulationStatus } from "@/components/DepositSimulationStatus";
 import { OfflineProgress } from "@/components/OfflineProgress";
@@ -33,13 +33,14 @@ export const TopUpProgressModal: React.FC<TopUpProgressModalProps> = ({
   open,
   onClose,
 }) => {
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
   const chainId = useChainId();
   const {
     writeDeposit,
     isConfirmed,
     isPendingSignature,
     confirmError,
+    checkStatus,
     offlineData,
     offlineError,
     reset,
@@ -100,7 +101,7 @@ export const TopUpProgressModal: React.FC<TopUpProgressModalProps> = ({
     }
 
     setReadyDeposits(simulation.validDeposits);
-    writeDeposit(simulation.validDeposits);
+    writeDeposit(simulation.validDeposits, "topup");
   };
 
   useEffect(() => {
@@ -188,7 +189,8 @@ export const TopUpProgressModal: React.FC<TopUpProgressModalProps> = ({
                 confirmedMessage="Transaction confirmed"
                 confirmingMessage="Waiting for transaction confirmation"
                 isWaiting={isPendingSignature || !!sendError}
-                onRetry={retryTransaction}
+                onCheckStatus={checkStatus}
+                hash={txHash}
                 success={isConfirmed}
                 waitingMessage="Waiting for signature"
               />

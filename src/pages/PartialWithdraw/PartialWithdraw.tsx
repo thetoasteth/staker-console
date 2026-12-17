@@ -1,7 +1,7 @@
 import { Box, Typography, Button } from "@mui/material";
 import BigNumber from "bignumber.js";
 import React, { useState, useMemo } from "react";
-import { useConnection, useConnections } from "wagmi";
+import { useConnection } from "wagmi";
 
 import { Meta } from "@/components/Meta";
 import { PartialWithdrawValidatorTable } from "@/components/PartialWithdrawValidatorTable";
@@ -17,12 +17,13 @@ import {
 import { WithdrawalEntry } from "@/types";
 
 const PartialWithdraw: React.FC = () => {
-  const { address } = useConnection();
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
+  const { address } = currentConnection;
   const { allowSendMany } = useSendMany();
   const { data: validatorData } = useValidators();
   const [entries, setEntries] = useState<WithdrawalEntry[]>([]);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [maxFee, setMaxFee] = useState(0n);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [preferSync, setPreferSync] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -53,7 +54,8 @@ const PartialWithdraw: React.FC = () => {
     setShowConfirmModal(true);
   };
 
-  const handleConfirmWithdraw = () => {
+  const handleConfirmWithdraw = (fee: bigint) => {
+    setMaxFee(fee);
     setShowConfirmModal(false);
     setCommittedTransactions(entries);
     setShowProgressModal(true);
@@ -144,20 +146,25 @@ const PartialWithdraw: React.FC = () => {
           onUseSync={() => setPreferSync(true)}
           withdrawals={entries}
         />
-      ) : isOffline ? (
-        <OfflineMultiModal
-          open={showProgressModal}
-          onClose={handleCloseProgressModal}
-          title="Offline Partial Withdraw"
-          transactions={committedTransactions}
-          type="withdraw"
-        />
       ) : (
-        <PartialWithdrawProgressModal
-          open={showProgressModal}
-          onClose={handleCloseProgressModal}
-          withdrawals={entries}
-        />
+        showProgressModal &&
+        (isOffline ? (
+          <OfflineMultiModal
+            maxFee={maxFee}
+            open={showProgressModal}
+            onClose={handleCloseProgressModal}
+            title="Offline Partial Withdraw"
+            transactions={committedTransactions}
+            type="withdraw"
+          />
+        ) : (
+          <PartialWithdrawProgressModal
+            maxFee={maxFee}
+            open={showProgressModal}
+            onClose={handleCloseProgressModal}
+            withdrawals={entries}
+          />
+        ))
       )}
 
       <PartialWithdrawInfoModal

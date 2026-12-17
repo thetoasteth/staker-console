@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useChainId } from "wagmi";
 
 import { getBuilderDepositFee, getBuilderExitFee } from "@/utils/builder";
@@ -9,9 +9,9 @@ export type BuilderRequestType = "deposit" | "exit";
 
 export const useBuilderFee = (type: BuilderRequestType, enabled: boolean) => {
   const chainId = useChainId();
-  const [feeAcknowledged, setFeeAcknowledged] = useState(false);
+  const [acceptedFee, setAcceptedFee] = useState<bigint>();
 
-  const { data: fee } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ["builderFee", type, chainId],
     queryFn: () =>
       type === "deposit"
@@ -22,19 +22,20 @@ export const useBuilderFee = (type: BuilderRequestType, enabled: boolean) => {
     gcTime: 0,
   });
 
+  const fee = isError ? undefined : data;
   const feeLevel = fee === undefined ? undefined : getFeeLevel(fee);
 
-  useEffect(() => {
-    setFeeAcknowledged(false);
-  }, [feeLevel]);
+  const feeAcknowledged = fee !== undefined && acceptedFee === fee;
 
   const requiresFeeConfirmation = feeLevel === "excessive";
 
   return {
     fee,
     feeAcknowledged,
-    isFeeAccepted: !requiresFeeConfirmation || feeAcknowledged,
+    isFeeAccepted:
+      fee !== undefined && (!requiresFeeConfirmation || feeAcknowledged),
     requiresFeeConfirmation,
-    setFeeAcknowledged,
+    setFeeAcknowledged: (accepted: boolean) =>
+      setAcceptedFee(accepted ? fee : undefined),
   };
 };

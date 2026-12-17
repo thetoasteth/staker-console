@@ -24,7 +24,7 @@ const apiFetch = async (
 
     const response = await fetch(url.toString());
 
-    if (response.status === 404) {
+    if (response.status === 404 && (await response.text()) === "") {
       return [];
     } else if (response.status === 200) {
       return parseValidatorsResponse(await response.json());

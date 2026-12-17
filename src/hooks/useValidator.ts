@@ -20,10 +20,13 @@ const apiFetch = async (
 
     const response = await fetch(url.toString());
 
-    if (response.status === 404) {
+    if (response.status === 404 && (await response.text()) === "") {
       return null;
     } else if (response.status === 200) {
-      return parseValidatorResponse(await response.json());
+      const validator = parseValidatorResponse(await response.json());
+      if (validator?.validator.pubkey.toLowerCase() !== pubkey.toLowerCase())
+        throw new Error("Validator key mismatch");
+      return validator;
     } else {
       throw new Error(`Failed to retrieve validator ${pubkey}`);
     }

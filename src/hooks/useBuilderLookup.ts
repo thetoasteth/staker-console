@@ -4,19 +4,27 @@ import { useChainId } from "wagmi";
 import { getApiBaseURL } from "@/config/networks";
 import { BuilderResponse, parseBuilderResponse } from "@/types/builder";
 
-const apiFetch = async (
+export const fetchBuilder = async (
   pubkey: string,
   chainId: number,
 ): Promise<BuilderResponse | null> => {
   try {
     const response = await fetch(
-      `${getApiBaseURL(chainId)}/v1/builder/${pubkey}`,
+      `${getApiBaseURL(chainId)}/v1/builder/${pubkey}?fresh=1`,
+      { cache: "no-store", redirect: "error" },
     );
 
-    if (response.status === 404) {
+    if (
+      response.status === 404 &&
+      response.headers.get("X-Cache") === "BYPASS" &&
+      (await response.text()) === ""
+    ) {
       return null;
     } else if (response.status === 200) {
-      return parseBuilderResponse(await response.json());
+      const result = parseBuilderResponse(await response.json());
+      if (result.builder.pubkey.toLowerCase() !== pubkey.toLowerCase())
+        throw new Error("Builder key mismatch");
+      return result;
     } else {
       throw new Error("Failed to retrieve builder");
     }
@@ -31,7 +39,7 @@ export const useBuilderLookup = (pubkeys: `0x${string}`[]) => {
   const results = useQueries({
     queries: pubkeys.map((pubkey) => ({
       queryKey: ["builder", pubkey.toLowerCase(), chainId],
-      queryFn: () => apiFetch(pubkey, chainId),
+      queryFn: () => fetchBuilder(pubkey, chainId),
       retry: false,
     })),
   });

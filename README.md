@@ -25,7 +25,11 @@ This is a local-only [Pockets](https://github.com/runpockets/pockets) fork of [e
 
 1. Install [Pockets](https://github.com/runpockets/pockets).
 2. Add this Pocket via **New pocket → GitHub** (`thetoasteth/staker-console`), `pockets add thetoasteth/staker-console`, or `pockets link .` from a local clone.
-3. Configure your local Beacon Node REST API URL (`MAINNET_BEACON_URL` / `HOODI_BEACON_URL`) and Execution RPC URL (`MAINNET_RPC_URL` / `HOODI_RPC_URL`) under **Runtime variables**, then click **Build & start**.
+3. Set the required `CONSOLE_PASSWORD` secret in **Runtime variables**. Use a unique random password of at least 8 characters, including when upgrading an existing Pocket.
+4. Configure your local Beacon Node REST API URL (`MAINNET_BEACON_URL` / `HOODI_BEACON_URL`) and Execution RPC URL (`MAINNET_RPC_URL` / `HOODI_RPC_URL`) under **Runtime variables**, then click **Build & start**. Offline signing requires the execution RPC.
+5. Sign in as `staker` with that password. Keep the console on loopback. Use HTTPS for any access across a network.
+
+New deposits check the selected validator public keys and any indexed pending deposits before signing. If confirmation fails after submission, use **Check status** and save the transaction hash before closing. Builder actions require an external backend with builder support.
 
 See **[POCKETS_README.md](./POCKETS_README.md)** for the full runtime variable reference, privacy architecture, local development, testing, and Docker instructions.
 

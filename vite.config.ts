@@ -2,7 +2,7 @@
 import * as path from 'path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite'
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import { execSync } from 'child_process'
 
 let commitHash = 'unknown'
@@ -24,17 +24,17 @@ try {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, process.cwd(), 'VITE_')
+export default defineConfig(() => {
 
   return {
+    envPrefix: 'PUBLIC_',
     plugins: [
       react(),
       tailwindcss(),
     ],
     define: {
       global: 'globalThis',
-      'process.env': env,
+      'process.env': {},
       __COMMIT_HASH__: JSON.stringify(commitHash),
       __LAST_UPDATE__: JSON.stringify(lastUpdate),
     },
@@ -57,41 +57,11 @@ export default defineConfig(({ command, mode }) => {
     },
     server: {
       port: 3001,
+      host: '127.0.0.1',
+      // Use the Pocket server for authentication, request validation and
+      // provider access in development too. Never proxy directly to a node.
       proxy: {
-        ...(env.VITE_HOODI_API_URL
-          ? {
-              '/api/hoodi': {
-                target: env.VITE_HOODI_API_URL,
-                changeOrigin: true,
-              },
-            }
-          : {}),
-        ...(env.VITE_MAINNET_API_URL
-          ? {
-              '/api/mainnet': {
-                target: env.VITE_MAINNET_API_URL,
-                changeOrigin: true,
-              },
-            }
-          : {}),
-        ...(env.VITE_HOODI_RPC_URL
-          ? {
-              '/rpc/hoodi': {
-                target: env.VITE_HOODI_RPC_URL,
-                changeOrigin: true,
-                rewrite: () => '',
-              },
-            }
-          : {}),
-        ...(env.VITE_MAINNET_RPC_URL
-          ? {
-              '/rpc/mainnet': {
-                target: env.VITE_MAINNET_RPC_URL,
-                changeOrigin: true,
-                rewrite: () => '',
-              },
-            }
-          : {}),
+        '^/(api/|rpc/|runtime-config[.]js$)': { target: 'http://127.0.0.1:8080', changeOrigin: false },
       },
     },
     test: {

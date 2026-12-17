@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
-import { parseBeaconUrls } from "./depositBackend.js";
+import { createCache } from "./cache.js";
+import {
+  createDepositBackendManager,
+  parseBeaconUrls,
+} from "./depositBackend.js";
 import {
   buildUpstreamApiUrl,
   matchAllowedApiRoute,
@@ -17,6 +29,16 @@ import {
 
 const VALID_ADDRESS = "0xd8da6bf26964af9d7eed9e03e53415d37aa9604a";
 const VALID_PUBKEY = `0x${"ab".repeat(48)}`;
+
+const testPassword = "test-server-only-password";
+const authorization =
+  "Basic " + Buffer.from("staker:" + testPassword).toString("base64");
+function authenticatedFetch(url, options = {}) {
+  return fetch(url, {
+    ...options,
+    headers: { authorization, ...options.headers },
+  });
+}
 
 const activeServers = [];
 const tempDirs = [];
@@ -57,6 +79,7 @@ async function bootTestServer(options = {}) {
     host: "127.0.0.1",
     port: 0,
     ...options,
+    env: { CONSOLE_PASSWORD: testPassword, ...options.env },
   });
   activeServers.push(started.server);
   return started;
@@ -151,13 +174,23 @@ describe("URL helpers, runtime settings, and JSON-RPC validation", () => {
 
   it("allowlists only safe Ethereum JSON-RPC methods and rejects admin methods", () => {
     assert.equal(
-      validateJsonRpcPayload({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [] }).ok,
+      validateJsonRpcPayload({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "eth_call",
+        params: [],
+      }).ok,
       true,
     );
     assert.equal(
       validateJsonRpcPayload([
         { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] },
-        { jsonrpc: "2.0", id: 2, method: "eth_getBalance", params: [VALID_ADDRESS, "latest"] },
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "eth_getBalance",
+          params: [VALID_ADDRESS, "latest"],
+        },
       ]).ok,
       true,
     );
@@ -196,7 +229,7 @@ describe("Pocket HTTP server", () => {
       },
     });
 
-    const res = await fetch(`http://127.0.0.1:${port}/health`);
+    const res = await authenticatedFetch(`http://127.0.0.1:${port}/health`);
     assert.equal(res.status, 200);
     const csp = res.headers.get("content-security-policy") || "";
     assert.match(csp, /connect-src 'self'/);
@@ -213,9 +246,12 @@ describe("Pocket HTTP server", () => {
     assert.equal(body.rpc.hoodi, true);
     assert.equal(body.rpc.mainnet, false);
 
-    const headRes = await fetch(`http://127.0.0.1:${port}/health`, {
-      method: "HEAD",
-    });
+    const headRes = await authenticatedFetch(
+      `http://127.0.0.1:${port}/health`,
+      {
+        method: "HEAD",
+      },
+    );
     assert.equal(headRes.status, 200);
     assert.equal(await headRes.text(), "");
   });
@@ -228,10 +264,14 @@ describe("Pocket HTTP server", () => {
       env: {
         VITE_MAINNET_API_URL: "http://127.0.0.1:8081/api",
         MAINNET_RPC_URL: "http://127.0.0.1:8545/secret-token",
+        VITE_MAINNET_APP_URL: "https://user:secret-token@example.com/",
+        VITE_HOODI_APP_URL: "https://example.com/?key=secret-token",
       },
     });
 
-    const res = await fetch(`http://127.0.0.1:${port}/runtime-config.js`);
+    const res = await authenticatedFetch(
+      `http://127.0.0.1:${port}/runtime-config.js`,
+    );
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
     const script = await res.text();
@@ -249,12 +289,16 @@ describe("Pocket HTTP server", () => {
     const { dataDir, distDir } = await createTempFixture();
     const { port } = await bootTestServer({ dataDir, distDir, env: {} });
 
-    const assetRes = await fetch(`http://127.0.0.1:${port}/assets/main.hash.js`);
+    const assetRes = await authenticatedFetch(
+      `http://127.0.0.1:${port}/assets/main.hash.js`,
+    );
     assert.equal(assetRes.status, 200);
     assert.match(assetRes.headers.get("cache-control") || "", /immutable/);
     assert.equal(await assetRes.text(), "console.log('ok');");
 
-    const spaRes = await fetch(`http://127.0.0.1:${port}/dashboard`);
+    const spaRes = await authenticatedFetch(
+      `http://127.0.0.1:${port}/dashboard`,
+    );
     assert.equal(spaRes.status, 200);
     assert.match(await spaRes.text(), /app-root/);
 
@@ -279,43 +323,57 @@ describe("Pocket HTTP server", () => {
     const { dataDir, distDir } = await createTempFixture();
     const first = await bootTestServer({ dataDir, distDir, env: {} });
 
-    const initialRes = await fetch(`http://127.0.0.1:${first.port}/api/state`);
+    const initialRes = await authenticatedFetch(
+      `http://127.0.0.1:${first.port}/api/state`,
+    );
     assert.equal(initialRes.status, 200);
     assert.equal((await initialRes.json()).offlineAddress, null);
 
     // Reject cross-site write
-    const csrfRes = await fetch(`http://127.0.0.1:${first.port}/api/state`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        "Sec-Fetch-Site": "cross-site",
+    const csrfRes = await authenticatedFetch(
+      `http://127.0.0.1:${first.port}/api/state`,
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({ offlineAddress: VALID_ADDRESS }),
       },
-      body: JSON.stringify({ offlineAddress: VALID_ADDRESS }),
-    });
+    );
     assert.equal(csrfRes.status, 403);
 
     // Reject invalid address
-    const badAddrRes = await fetch(`http://127.0.0.1:${first.port}/api/state`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ offlineAddress: "not-an-eth-address" }),
-    });
+    const badAddrRes = await authenticatedFetch(
+      `http://127.0.0.1:${first.port}/api/state`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offlineAddress: "not-an-eth-address" }),
+      },
+    );
     assert.equal(badAddrRes.status, 400);
 
     // Reject wrong content type
-    const badTypeRes = await fetch(`http://127.0.0.1:${first.port}/api/state`, {
-      method: "PUT",
-      headers: { "Content-Type": "text/plain" },
-      body: "hello",
-    });
+    const badTypeRes = await authenticatedFetch(
+      `http://127.0.0.1:${first.port}/api/state`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "text/plain" },
+        body: "hello",
+      },
+    );
     assert.equal(badTypeRes.status, 415);
 
     // Valid write persists to DATA_DIR/state.json
-    const saveRes = await fetch(`http://127.0.0.1:${first.port}/api/state`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ offlineAddress: VALID_ADDRESS }),
-    });
+    const saveRes = await authenticatedFetch(
+      `http://127.0.0.1:${first.port}/api/state`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offlineAddress: VALID_ADDRESS }),
+      },
+    );
     assert.equal(saveRes.status, 200);
     const saved = await saveRes.json();
     assert.equal(saved.offlineAddress, VALID_ADDRESS);
@@ -325,7 +383,9 @@ describe("Pocket HTTP server", () => {
 
     // Restart server against the same DATA_DIR and verify persistence
     const second = await bootTestServer({ dataDir, distDir, env: {} });
-    const reloadRes = await fetch(`http://127.0.0.1:${second.port}/api/state`);
+    const reloadRes = await authenticatedFetch(
+      `http://127.0.0.1:${second.port}/api/state`,
+    );
     assert.equal(reloadRes.status, 200);
     assert.equal((await reloadRes.json()).offlineAddress, VALID_ADDRESS);
   });
@@ -355,45 +415,83 @@ describe("Pocket HTTP server", () => {
     });
 
     // Reject GET
-    const getRes = await fetch(`http://127.0.0.1:${started.port}/rpc/mainnet`);
+    const getRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/rpc/mainnet`,
+    );
     assert.equal(getRes.status, 405);
 
     // Reject cross-site POST
-    const csrfRes = await fetch(`http://127.0.0.1:${started.port}/rpc/mainnet`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Sec-Fetch-Site": "cross-site",
+    const csrfRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/rpc/mainnet`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "eth_chainId",
+          params: [],
+        }),
       },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-    });
+    );
     assert.equal(csrfRes.status, 403);
 
     // Reject unconfigured network
-    const hoodiRes = await fetch(`http://127.0.0.1:${started.port}/rpc/hoodi`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-    });
+    const hoodiRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/rpc/hoodi`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "eth_chainId",
+          params: [],
+        }),
+      },
+    );
     assert.equal(hoodiRes.status, 503);
 
     // Reject disallowed admin method
-    const adminRes = await fetch(`http://127.0.0.1:${started.port}/rpc/mainnet`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "admin_peers", params: [] }),
-    });
+    const adminRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/rpc/mainnet`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "admin_peers",
+          params: [],
+        }),
+      },
+    );
     assert.equal(adminRes.status, 403);
     assert.equal(rpcCalls.length, 0);
 
     // Forward allowed method
-    const okRes = await fetch(`http://127.0.0.1:${started.port}/rpc/mainnet`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
-    });
+    const okRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/rpc/mainnet`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "eth_chainId",
+          params: [],
+        }),
+      },
+    );
     assert.equal(okRes.status, 200);
-    assert.deepEqual(await okRes.json(), { jsonrpc: "2.0", id: 1, result: "0x1" });
+    assert.deepEqual(await okRes.json(), {
+      jsonrpc: "2.0",
+      id: 1,
+      result: "0x1",
+    });
     assert.equal(rpcCalls.length, 1);
     assert.equal(rpcCalls[0].url, "http://127.0.0.1:8545/");
     assert.equal(rpcCalls[0].init.method, "POST");
@@ -425,7 +523,9 @@ describe("Pocket HTTP server", () => {
     });
 
     // First call -> MISS, routed directly to configured local deposit-backend
-    const res1 = await fetch(`http://127.0.0.1:${started.port}/api/hoodi/v1/head`);
+    const res1 = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/api/hoodi/v1/head`,
+    );
     assert.equal(res1.status, 200);
     assert.equal(res1.headers.get("x-cache"), "MISS");
     assert.deepEqual(await res1.json(), { slot: "123456" });
@@ -434,7 +534,9 @@ describe("Pocket HTTP server", () => {
     assert.equal(calls[0].init.redirect, "error");
 
     // Second call -> HIT from cache (no upstream fetch)
-    const res2 = await fetch(`http://127.0.0.1:${started.port}/api/hoodi/v1/head`);
+    const res2 = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/api/hoodi/v1/head`,
+    );
     assert.equal(res2.status, 200);
     assert.equal(res2.headers.get("x-cache"), "HIT");
     assert.equal(calls.length, 1);
@@ -448,7 +550,7 @@ describe("Pocket HTTP server", () => {
       },
       fetchImpl: fakeFetch,
     });
-    const res3 = await fetch(
+    const res3 = await authenticatedFetch(
       `http://127.0.0.1:${restarted.port}/api/hoodi/v1/head`,
     );
     assert.equal(res3.status, 200);
@@ -456,19 +558,19 @@ describe("Pocket HTTP server", () => {
     assert.equal(calls.length, 1);
 
     // Unconfigured mainnet returns 503
-    const mainnetRes = await fetch(
+    const mainnetRes = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/api/mainnet/v1/head`,
     );
     assert.equal(mainnetRes.status, 503);
 
     // Disallowed route returns 404
-    const unknownRes = await fetch(
+    const unknownRes = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/api/hoodi/v1/unknown`,
     );
     assert.equal(unknownRes.status, 404);
 
     // Non-GET/HEAD method returns 405
-    const postRes = await fetch(
+    const postRes = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/api/hoodi/v1/head`,
       { method: "POST" },
     );
@@ -476,12 +578,12 @@ describe("Pocket HTTP server", () => {
 
     // Verify 502 when upstream fails with no prior cache entry
     shouldFail = true;
-    const coldFailRes = await fetch(
+    const coldFailRes = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/api/hoodi/v1/validators/${VALID_ADDRESS}`,
     );
     assert.equal(coldFailRes.status, 502);
 
-    // Verify stale fallback when an expired cache entry exists on disk and upstream fails
+    // Reject stale data when an expired cache entry exists on disk and upstream fails
     const staleKey = `hoodi:/v1/validators/${VALID_ADDRESS}`;
     const staleCachePath = path.join(
       dataDir,
@@ -506,12 +608,11 @@ describe("Pocket HTTP server", () => {
       },
       fetchImpl: fakeFetch,
     });
-    const staleRes = await fetch(
+    const staleRes = await authenticatedFetch(
       `http://127.0.0.1:${staleServer.port}/api/hoodi/v1/validators/${VALID_ADDRESS}`,
     );
-    assert.equal(staleRes.status, 200);
-    assert.equal(staleRes.headers.get("x-cache"), "STALE");
-    assert.deepEqual(await staleRes.json(), [{ validator: "cached-stale" }]);
+    assert.equal(staleRes.status, 502);
+    assert.doesNotMatch(await staleRes.text(), /cached-stale/);
   });
 
   it("spawns and proxies to bundled deposit-backend when MAINNET_BEACON_URL is set", async () => {
@@ -561,14 +662,16 @@ describe("Pocket HTTP server", () => {
       },
     });
 
-    const healthRes = await fetch(`http://127.0.0.1:${started.port}/health`);
+    const healthRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/health`,
+    );
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.equal(health.configured, true);
     assert.equal(health.networks.mainnet, true);
     assert.equal(health.bundledBackends.mainnet, "running");
 
-    const cfgRes = await fetch(
+    const cfgRes = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/runtime-config.js`,
     );
     const cfgScript = await cfgRes.text();
@@ -578,7 +681,7 @@ describe("Pocket HTTP server", () => {
     // Wait briefly for the spawned mock binary to bind its port
     let headRes;
     for (let attempt = 0; attempt < 20; attempt += 1) {
-      headRes = await fetch(
+      headRes = await authenticatedFetch(
         `http://127.0.0.1:${started.port}/api/mainnet/v1/head`,
       );
       if (headRes.status === 200) break;
@@ -590,7 +693,183 @@ describe("Pocket HTTP server", () => {
       beaconUrls: ["http://127.0.0.1:5052/", "http://127.0.0.1:5053/"],
     });
 
+    const builders = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/api/mainnet/v1/builders/${VALID_ADDRESS}`,
+    );
+    assert.equal(builders.status, 501);
     await started.depositBackendManager.stop();
     assert.equal(started.depositBackendManager.getStatus().mainnet, "stopped");
+  });
+});
+
+describe("Security regressions", () => {
+  it("fails closed without credentials and leaves the health check accessible", async () => {
+    const fixture = await createTempFixture();
+    for (const password of ["", "1234567", " 1234567 "]) {
+      const { port } = await bootTestServer({
+        ...fixture,
+        env: { CONSOLE_PASSWORD: password },
+      });
+      const url = "http://127.0.0.1:" + port;
+      const health = await fetch(url + "/health");
+      assert.equal(health.status, 200);
+      assert.deepEqual(await health.json(), { status: "ok" });
+      const blocked = await authenticatedFetch(url + "/api/state");
+      assert.equal(blocked.status, 503);
+      assert.match(await blocked.text(), /at least 8 characters/);
+    }
+    const { port } = await bootTestServer(fixture);
+    const url = "http://127.0.0.1:" + port;
+    for (const [route, method] of [
+      ["/", "GET"],
+      ["/runtime-config.js", "GET"],
+      ["/api/state", "GET"],
+      ["/api/state", "PUT"],
+      ["/api/mainnet/v1/head", "GET"],
+      ["/rpc/mainnet", "POST"],
+    ]) {
+      for (const headers of [{}, { authorization: "Basic invalid" }]) {
+        const res = await fetch(url + route, { method, headers });
+        assert.equal(res.status, 401);
+        assert.match(res.headers.get("www-authenticate"), /^Basic/);
+      }
+    }
+    const res = await authenticatedFetch(url + "/runtime-config.js");
+    assert.equal(res.status, 200);
+    assert.ok(!(await res.text()).includes(testPassword));
+  });
+
+  it("accepts exactly eight characters and still requires the correct password", async () => {
+    const password = "abcdefgh";
+    const { port } = await bootTestServer({
+      ...(await createTempFixture()),
+      env: { CONSOLE_PASSWORD: password },
+    });
+    const url = `http://127.0.0.1:${port}/api/state`;
+    assert.equal((await authenticatedFetch(url)).status, 401);
+    const res = await fetch(url, {
+      headers: {
+        authorization: "Basic " + Buffer.from("staker:" + password).toString("base64"),
+      },
+    });
+    assert.equal(res.status, 200);
+  });
+
+  it("keeps console secrets out of child processes and redacts logged endpoints", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { PassThrough } = await import("node:stream");
+    const logs = [];
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      exitCode: 0,
+    });
+    const manager = createDepositBackendManager({
+      binaryPath: process.execPath,
+      networks: [
+        {
+          key: "mainnet",
+          port: 18081,
+          beaconUrls: ["https://example.invalid/secret-token"],
+        },
+      ],
+      log: (line) => logs.push(line),
+      logError: (line) => logs.push(line),
+      spawnImpl: (_bin, _args, opts) => {
+        assert.deepEqual(Object.keys(opts.env), ["PATH"]);
+        return child;
+      },
+    });
+    manager.start();
+    child.stderr.end("failed https://example.invalid/secret-token\n");
+    child.stdout.end("calling http://example.invalid/secret-token\n");
+    await manager.stop();
+    assert.match(logs.join(" "), /redacted endpoint/);
+    assert.doesNotMatch(logs.join(" "), /secret-token/);
+  });
+
+  it("allows transaction lookup while rejecting ambiguous RPC fields", () => {
+    assert.ok(
+      validateJsonRpcPayload({ method: "eth_getTransactionByHash" }).ok,
+    );
+    assert.ok(
+      !validateJsonRpcPayload({ method: "eth_call", Method: "eth_blockNumber" })
+        .ok,
+    );
+  });
+
+  it("does not use memory or disk for fresh registry checks, including during outages", async () => {
+    let calls = 0;
+    const { port } = await bootTestServer({
+      ...(await createTempFixture()),
+      env: { MAINNET_API_URL: "http://localhost:9000" },
+      fetchImpl: async (target, options) => {
+        assert.equal(options.headers.authorization, undefined);
+        assert.ok(!target.includes("?"));
+        if (calls > 0)
+          assert.equal(options.headers["Cache-Control"], "no-cache");
+        calls++;
+        return calls === 1
+          ? Response.json({ index: 1 })
+          : new Response(null, { status: calls === 2 ? 404 : 503 });
+      },
+    });
+    const url = `http://127.0.0.1:${port}/api/mainnet/v1/validator/${VALID_PUBKEY}`;
+    assert.equal((await authenticatedFetch(url)).status, 200);
+    const fresh = await authenticatedFetch(url + "?fresh=1");
+    assert.equal(fresh.status, 404);
+    assert.equal(fresh.headers.get("x-cache"), "BYPASS");
+    assert.equal(await fresh.text(), "");
+    assert.equal((await authenticatedFetch(url + "?fresh=1")).status, 502);
+    assert.equal(calls, 3);
+  });
+
+  it("stops consuming oversized upstream responses for both proxies", async () => {
+    let cancelled = 0;
+    const { port } = await bootTestServer({
+      ...(await createTempFixture()),
+      env: {
+        MAINNET_API_URL: "http://localhost:9000",
+        MAINNET_RPC_URL: "http://localhost:9001",
+      },
+      fetchImpl: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(4 * 1024 * 1024 + 1));
+            },
+            cancel() {
+              cancelled++;
+            },
+          }),
+        ),
+    });
+    const url = "http://127.0.0.1:" + port;
+    assert.equal(
+      (await authenticatedFetch(url + "/api/mainnet/v1/head")).status,
+      502,
+    );
+    assert.equal(
+      (
+        await authenticatedFetch(url + "/rpc/mainnet", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method: "eth_chainId" }),
+        })
+      ).status,
+      502,
+    );
+    assert.equal(cancelled, 2);
+  });
+
+  it("evicts old disk entries even with concurrent writes", async () => {
+    const { dataDir } = await createTempFixture();
+    const cache = createCache({ dataDir, maxDiskEntries: 2 });
+    await Promise.all(
+      ["a", "b", "c", "d"].map((k) =>
+        cache.set(k, { status: 200, body: "[]" }),
+      ),
+    );
+    assert.equal((await readdir(cache.cacheDir)).length, 2);
   });
 });

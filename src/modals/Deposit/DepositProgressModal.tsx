@@ -2,7 +2,7 @@ import { Info } from "@mui/icons-material";
 import { Box, Link, Typography } from "@mui/material";
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useConnections } from "wagmi";
+import { useConnection } from "wagmi";
 
 import { DepositSimulationStatus } from "@/components/DepositSimulationStatus";
 import { OfflineProgress } from "@/components/OfflineProgress";
@@ -33,12 +33,13 @@ export const DepositProgressModal: React.FC<DepositProgressModalProps> = ({
   open,
   onClose,
 }) => {
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
   const {
     writeDeposit,
     isConfirmed,
     isPendingSignature,
     confirmError,
+    checkStatus,
     offlineData,
     offlineError,
     reset,
@@ -79,7 +80,7 @@ export const DepositProgressModal: React.FC<DepositProgressModalProps> = ({
     }
 
     setReadyDeposits(simulation.validDeposits);
-    writeDeposit(simulation.validDeposits);
+    writeDeposit(simulation.validDeposits, "new");
   };
 
   useEffect(() => {
@@ -215,7 +216,8 @@ export const DepositProgressModal: React.FC<DepositProgressModalProps> = ({
                 confirmedMessage="Transaction confirmed"
                 confirmingMessage="Waiting for transaction confirmation"
                 isWaiting={isPendingSignature || !!sendError}
-                onRetry={retryTransaction}
+                onCheckStatus={checkStatus}
+                hash={txHash}
                 success={isConfirmed}
                 waitingMessage="Waiting for signature"
               />

@@ -1,10 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  useChainId,
-  useConnections,
-  useSendTransaction,
-  useWaitForTransactionReceipt,
-} from "wagmi";
+import { useChainId, useConnection, useSendTransaction } from "wagmi";
 
 import { OfflineTransactionDetails } from "@/types";
 import {
@@ -19,9 +14,12 @@ import {
   getWithdrawalQueue,
 } from "@/utils/withdraw";
 
-export const useWithdraw = () => {
+import { useReceipt } from "./useReceipt";
+import { useSigningContext } from "./useSigningContext";
+
+export const useWithdraw = (maxFee: bigint) => {
   const chainId = useChainId();
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
   const [offlineData, setOfflineData] = useState<
     OfflineTransactionDetails | undefined
   >();
@@ -40,17 +38,14 @@ export const useWithdraw = () => {
     reset: resetSendTransaction,
   } = useSendTransaction();
 
+  const signingContext = useSigningContext();
   const {
-    data: receipt,
-    isPending: isPendingConfirmation,
-    isSuccess: isReceiptReceived,
-    error: confirmError,
-  } = useWaitForTransactionReceipt({
-    hash: txHash,
-  });
-
-  const isConfirmed = isReceiptReceived && receipt.status === "success";
-  const isReverted = isReceiptReceived && receipt.status === "reverted";
+    confirmError,
+    checkStatus,
+    receiptHash,
+    isConfirmed,
+    isPendingConfirmation,
+  } = useReceipt(txHash);
 
   const sendWithdraw = async (pubkey: `0x${string}`, amount: string) => {
     setOfflineData(undefined);
@@ -69,6 +64,22 @@ export const useWithdraw = () => {
       return;
     }
 
+    if (queue.fee > maxFee) {
+      setQueueError(
+        new Error(
+          "The fee exceeds your approved maximum. Close this dialog and review the new fee.",
+        ),
+      );
+      return;
+    }
+
+    let wallet;
+    try {
+      wallet = await signingContext();
+    } catch (error) {
+      setQueueError(error as Error);
+      return;
+    }
     const isOffline = currentConnection?.connector?.id === "offline";
     let unsignedTxRequest: UnsignedTxRequest | undefined;
     if (isOffline) {
@@ -83,6 +94,7 @@ export const useWithdraw = () => {
 
     sendTransaction(
       {
+        ...wallet,
         to: contractAddress,
         value: queue.fee,
         data: generateWithdrawalCalldata(pubkey, amount),
@@ -130,16 +142,16 @@ export const useWithdraw = () => {
     contractAddress,
     sendError,
     isConfirmed,
-    isReverted,
     isPendingConfirmation: isPendingConfirmation && !!txHash,
     isPendingSignature:
       hasStarted && (isPendingSignature || !txHash) && !queueError,
     isSendSuccess,
     offlineData,
-    offlineError,
+    offlineError: offlineError ?? sendError ?? undefined,
     queueError,
     reset,
     sendWithdraw,
-    txHash,
+    txHash: receiptHash,
+    checkStatus,
   };
 };

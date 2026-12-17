@@ -7,3 +7,6 @@
 - Replace outdated upstream setup instructions in README.md with concise Pockets Edition overview linking to POCKETS_README.md
 - Allow local WebAssembly compilation ('wasm-unsafe-eval') in CSP so @chainsafe/ssz loads cleanly
 - Bundle ethstaker/deposit-backend in Containerfile and auto-supervise it on loopback when MAINNET_BEACON_URL or HOODI_BEACON_URL is set
+- Harden transaction signing, deposit checks and console access with regression tests
+- Lower the console password minimum to 8 characters
+- Declare ethstaker/deposit-backend under sources in pocket.yaml for Pockets upstream tracking and buildArg injection

@@ -2,12 +2,13 @@ import { Box, Paper, Typography } from "@mui/material";
 import CssBaseline from "@mui/material/CssBaseline";
 import { Fragment, useEffect, useState } from "react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
-import { useConnection } from "wagmi";
+import { useChainId, useConnection } from "wagmi";
 import "@/index.css";
 
 import { ErrorSplash } from "@/components/ErrorSplash";
-import { isAppConfigured } from "@/config/wagmi";
+import { hasLocalRpc, isAppConfigured, networks } from "@/config/wagmi";
 import ContextProvider from "@/context";
+import { SelectedValidatorProvider } from "@/context/SelectedValidatorContext";
 import { withErrorHandler } from "@/error-handling";
 import Routes from "@/routes";
 import Footer from "@/sections/Footer";
@@ -27,7 +28,19 @@ const protectedRoutes = [
 ];
 
 function AppContent() {
-  const { isConnected, isConnecting, isDisconnected } = useConnection();
+  const {
+    isConnected,
+    isConnecting,
+    isDisconnected,
+    address,
+    chainId,
+    connector,
+  } = useConnection();
+  const configuredChain = useChainId();
+  const supported =
+    chainId === configuredChain && networks.some((n) => n.id === chainId);
+  const requiresRpc =
+    connector?.id === "offline" && !hasLocalRpc(configuredChain);
   const location = useLocation();
   const navigate = useNavigate();
   const [hasConnected, setHasConnected] = useState<boolean>(false);
@@ -85,7 +98,19 @@ function AppContent() {
           <Box className="flex h-full flex-col">
             <Box className="flex grow justify-center bg-[#171717]">
               <Box className="w-full max-w-[1400px] p-6">
-                <Routes />
+                {isConnected && (!supported || requiresRpc) ? (
+                  <Typography role="alert">
+                    {!supported
+                      ? "Switch your wallet to a configured network to continue."
+                      : "Offline wallets require a local execution RPC for this network. Configure it and restart the console."}
+                  </Typography>
+                ) : (
+                  <SelectedValidatorProvider
+                    key={`${connector?.uid}:${chainId}:${address}`}
+                  >
+                    <Routes />
+                  </SelectedValidatorProvider>
+                )}
               </Box>
             </Box>
 
@@ -114,8 +139,8 @@ function ConfigurationNotice() {
 
         <Box component="ul" className="mb-6 list-disc space-y-2 pl-6 text-sm">
           <li>
-            <code>MAINNET_BEACON_URL</code> and/or{" "}
-            <code>HOODI_BEACON_URL</code> — Local Beacon Node REST API URL (e.g.{" "}
+            <code>MAINNET_BEACON_URL</code> and/or <code>HOODI_BEACON_URL</code>{" "}
+            — Local Beacon Node REST API URL (e.g.{" "}
             <code>http://host.docker.internal:5052</code>). Automatically starts
             the bundled <code>deposit-backend</code> on loopback.
           </li>

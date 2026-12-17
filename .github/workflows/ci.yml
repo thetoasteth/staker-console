@@ -4,11 +4,35 @@ on:
   pull_request:
     branches:
       - main
+      - pockets
   push:
     branches:
       - main
+      - pockets
+
+permissions:
+  contents: read
 
 jobs:
+  backend-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the default Docker build uses the same authenticated runtime
+        run: cmp Dockerfile Containerfile
+      - name: Scan the bundled backend at the Containerfile revision
+        run: |
+          revision=$(sed -n 's/^ARG DEPOSIT_BACKEND_COMMIT=//p' Containerfile)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git init "$RUNNER_TEMP/backend"
+          cd "$RUNNER_TEMP/backend"
+          git fetch --depth 1 https://github.com/ethstaker/deposit-backend.git "$revision"
+          git checkout --detach FETCH_HEAD
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" ./...
+
   build-and-test:
     runs-on: ubuntu-latest
 
@@ -27,7 +51,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Audit dependencies
         run: npm audit --audit-level=high
@@ -38,7 +62,10 @@ jobs:
       - name: Run TypeScript check
         run: npm run ts:check
 
-      - name: Run tests
+      - name: Run server regression tests
+        run: npm test
+
+      - name: Run frontend tests
         run: npm run test:unit -- --run
 
       - name: Build

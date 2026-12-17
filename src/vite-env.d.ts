@@ -15,20 +15,3 @@ interface StakerConsoleRuntimeConfig {
 interface Window {
   __STAKER_CONSOLE_CONFIG__?: StakerConsoleRuntimeConfig;
 }
-
-interface ImportMetaEnv {
-  readonly VITE_HOODI_APP_URL?: string;
-  readonly VITE_HOODI_API_URL?: string;
-  readonly VITE_HOODI_RPC_URL?: string;
-  readonly VITE_MAINNET_API_URL?: string;
-  readonly VITE_MAINNET_APP_URL?: string;
-  readonly VITE_MAINNET_RPC_URL?: string;
-}
-
-interface ImportMeta {
-  readonly env: ImportMetaEnv;
-}
-
-interface BigInt {
-  toJSON(): Number;
-}

@@ -18,6 +18,7 @@ import { ConsolidateEntry, WithdrawalEntry } from "@/types";
 import { BaseDialog } from "../BaseDialog";
 
 interface OfflineMultiModalProps<T> {
+  maxFee: bigint;
   open: boolean;
   onClose: () => void;
   title: string;
@@ -26,6 +27,7 @@ interface OfflineMultiModalProps<T> {
 }
 
 export const OfflineMultiModal = <T,>({
+  maxFee,
   open,
   onClose,
   title,
@@ -39,14 +41,14 @@ export const OfflineMultiModal = <T,>({
     queueError: queueErrorConsolidate,
     reset: resetConsolidate,
     sendConsolidate,
-  } = useConsolidate();
+  } = useConsolidate(maxFee);
   const {
     offlineData: offlineWithdraw,
     offlineError: offlineErrorWithdraw,
     queueError: queueErrorWithdraw,
     reset: resetWithdraw,
     sendWithdraw,
-  } = useWithdraw();
+  } = useWithdraw(maxFee);
   const { refetch: refetchValidators } = useValidators();
 
   const [currentIndex, setCurrentIndex] = useState<number>(0);
@@ -151,11 +153,10 @@ export const OfflineMultiModal = <T,>({
             </Box>
           </Box>
 
-          {transactions.map((t, index) => (
-            // eslint-disable-next-line @eslint-react/no-array-index-key -- the list is built once and never reordered; the index is the identity here, and is also what drives the visibility toggle below
-            <Box className={index !== currentIndex ? "hidden" : ""} key={index}>
+          {open && transactions[currentIndex] && (
+            <Box key={currentIndex}>
               <Box className="flex justify-center text-lg font-semibold">
-                Transaction {index + 1}/{transactions.length}
+                Transaction {currentIndex + 1}/{transactions.length}
               </Box>
               <Box>
                 <OfflineProgress
@@ -167,7 +168,7 @@ export const OfflineMultiModal = <T,>({
                 />
               </Box>
               <Box className="mt-4 flex justify-center border-t border-t-[#404040] px-6 py-4">
-                {index < transactions.length - 1 && (
+                {currentIndex < transactions.length - 1 && (
                   <Button
                     disabled={!transactionComplete}
                     variant="contained"
@@ -176,7 +177,7 @@ export const OfflineMultiModal = <T,>({
                     Next Transaction
                   </Button>
                 )}
-                {index === transactions.length - 1 && (
+                {currentIndex === transactions.length - 1 && (
                   <Button
                     disabled={!transactionComplete}
                     variant="contained"
@@ -187,7 +188,7 @@ export const OfflineMultiModal = <T,>({
                 )}
               </Box>
             </Box>
-          ))}
+          )}
         </Box>
       </DialogContent>
     </BaseDialog>

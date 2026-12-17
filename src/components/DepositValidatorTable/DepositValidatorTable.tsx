@@ -43,11 +43,14 @@ export const DepositValidatorTable: React.FC<DepositValidatorTableProps> = ({
     isLoading: isBalanceLoading,
     isError: isBalanceError,
   } = useConnectedBalance();
-  const { data: validatorData } = useValidators();
+  const { data: validatorData, isLoading, isError } = useValidators();
 
   const existingValidators = useMemo(() => {
     return validatorData.validators.filter(
-      (v) => !!depositData.find((d) => d.pubkey === v.pubkey.slice(2)),
+      (v) =>
+        !!depositData.find(
+          (d) => d.pubkey.toLowerCase() === v.pubkey.slice(2).toLowerCase(),
+        ),
     );
   }, [depositData, validatorData]);
 
@@ -55,13 +58,17 @@ export const DepositValidatorTable: React.FC<DepositValidatorTableProps> = ({
   useEffect(() => {
     if (
       selectedValidators.find((pubkey) =>
-        existingValidators.find((v) => v.pubkey.slice(2) === pubkey),
+        existingValidators.find(
+          (v) => v.pubkey.slice(2).toLowerCase() === pubkey.toLowerCase(),
+        ),
       )
     ) {
       setSelectedValidators((prev) =>
         prev.filter(
           (pubkey) =>
-            !existingValidators.find((v) => v.pubkey.slice(2) === pubkey),
+            !existingValidators.find(
+              (v) => v.pubkey.slice(2).toLowerCase() === pubkey.toLowerCase(),
+            ),
         ),
       );
     }
@@ -104,7 +111,12 @@ export const DepositValidatorTable: React.FC<DepositValidatorTableProps> = ({
     !isBalanceError &&
     currentWalletBalance.isLessThan(totalDepositAmountEth);
   const canDeposit =
-    hasValidDeposits && !isBalanceLoading && !hasInsufficientBalance;
+    hasValidDeposits &&
+    !isLoading &&
+    !isError &&
+    !isBalanceError &&
+    !isBalanceLoading &&
+    !hasInsufficientBalance;
 
   const formatAmount = (amount: number): string => {
     return (amount / 1_000_000_000).toFixed(4);
@@ -223,7 +235,9 @@ export const DepositValidatorTable: React.FC<DepositValidatorTableProps> = ({
                 );
 
                 const existingValidator = !!existingValidators.find(
-                  (v) => v.pubkey.slice(2) === validator.pubkey,
+                  (v) =>
+                    v.pubkey.slice(2).toLowerCase() ===
+                    validator.pubkey.toLowerCase(),
                 );
 
                 return (
@@ -342,7 +356,11 @@ export const DepositValidatorTable: React.FC<DepositValidatorTableProps> = ({
             disabled={!canDeposit}
             onClick={handleDeposit}
           >
-            Deposit ({selectedCount})
+            {isError
+              ? "Validator lookup failed"
+              : isLoading
+                ? "Checking validators…"
+                : `Deposit (${selectedCount})`}
           </Button>
         </Box>
       </Box>

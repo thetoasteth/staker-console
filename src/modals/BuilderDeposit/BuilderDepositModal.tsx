@@ -20,7 +20,7 @@ import {
 import BigNumber from "bignumber.js";
 import clsx from "clsx";
 import React, { useEffect, useMemo, useState } from "react";
-import { useConnection, useChainId, useConnections } from "wagmi";
+import { useConnection, useChainId } from "wagmi";
 
 import { BuilderDepositDetail } from "@/components/BuilderDepositDetail";
 import { BuilderFeeWarning } from "@/components/BuilderFeeWarning";
@@ -68,10 +68,10 @@ export const BuilderDepositModal: React.FC<BuilderDepositModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { address } = useConnection();
   const chainId = useChainId();
   const contractAddress = getBuilderDepositContractAddress(chainId);
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
+  const { address } = currentConnection;
   const {
     balance: walletBalance,
     isLoading: isBalanceLoading,
@@ -116,9 +116,7 @@ export const BuilderDepositModal: React.FC<BuilderDepositModalProps> = ({
     totalCost.isGreaterThan(walletBalance);
 
   const activeErrorMessage =
-    request.sendError?.message ??
-    request.confirmError?.message ??
-    (request.isReverted ? "Transaction reverted on-chain" : undefined);
+    request.sendError?.message ?? request.confirmError?.message;
   const activeError = activeErrorMessage !== undefined;
 
   const getState = (index: number): TransactionState => {
@@ -216,11 +214,13 @@ export const BuilderDepositModal: React.FC<BuilderDepositModalProps> = ({
     if (activeIndex === null) {
       return;
     }
+    if (request.txHash) return request.checkStatus();
     request.reset();
     sendAt(activeIndex);
   };
 
   const retrySkipped = (index: number) => {
+    if (txHashes[index]) return;
     setStates((current) =>
       current.map((state, i) =>
         i === index ? TransactionState.pending : state,
@@ -575,8 +575,8 @@ export const BuilderDepositModal: React.FC<BuilderDepositModalProps> = ({
                               type="builder deposit"
                             >
                               <Typography className="mt-3 text-sm text-white">
-                                The current fee is above normal. Signing now
-                                pays the fee shown above.
+                                The fee changed. Signing now pays{" "}
+                                {request.feeReview.toString()} wei.
                               </Typography>
                               <Box className="mt-4 flex gap-4">
                                 <Button
@@ -657,7 +657,11 @@ export const BuilderDepositModal: React.FC<BuilderDepositModalProps> = ({
                   color="primary"
                   variant="contained"
                   onClick={startSigning}
-                  disabled={!isFeeAccepted || lookup.isLoading}
+                  disabled={
+                    !isFeeAccepted ||
+                    lookup.isLoading ||
+                    lookup.errors.some(Boolean)
+                  }
                 >
                   Start Signing
                 </Button>

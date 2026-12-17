@@ -12,7 +12,7 @@ import {
   parseBuildersResponse,
 } from "@/types/builder";
 
-const apiFetch = async (
+export const fetchBuilders = async (
   address: string | undefined,
   chainId: number,
 ): Promise<BuildersResponse[]> => {
@@ -23,9 +23,7 @@ const apiFetch = async (
 
     const response = await fetch(url.toString());
 
-    if (response.status === 404) {
-      return [];
-    } else if (response.status === 200) {
+    if (response.status === 200) {
       return parseBuildersResponse(await response.json());
     } else {
       throw new Error("Failed to retrieve builders");
@@ -43,7 +41,7 @@ export const useBuilders = () => {
 
   const response = useQuery<BuildersResponse[], Error>({
     queryKey: ["builders", currentAddress, chainId],
-    queryFn: () => apiFetch(currentAddress, chainId),
+    queryFn: () => fetchBuilders(currentAddress, chainId),
     enabled: !!currentAddress && !!chainId,
     retry: false,
     refetchInterval: 24 * 1000,

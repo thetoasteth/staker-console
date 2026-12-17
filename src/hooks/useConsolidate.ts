@@ -1,10 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  useChainId,
-  useConnections,
-  useSendTransaction,
-  useWaitForTransactionReceipt,
-} from "wagmi";
+import { useChainId, useConnection, useSendTransaction } from "wagmi";
 
 import { OfflineTransactionDetails } from "@/types";
 import {
@@ -19,9 +14,12 @@ import {
   UnsignedTxRequest,
 } from "@/utils/offline";
 
-export const useConsolidate = () => {
+import { useReceipt } from "./useReceipt";
+import { useSigningContext } from "./useSigningContext";
+
+export const useConsolidate = (maxFee: bigint) => {
   const chainId = useChainId();
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
   const [offlineData, setOfflineData] = useState<
     OfflineTransactionDetails | undefined
   >();
@@ -39,17 +37,14 @@ export const useConsolidate = () => {
     reset: resetSendTransaction,
   } = useSendTransaction();
 
+  const signingContext = useSigningContext();
   const {
-    data: receipt,
-    isPending: isPendingConfirmation,
-    isSuccess: isReceiptReceived,
-    error: confirmError,
-  } = useWaitForTransactionReceipt({
-    hash: txHash,
-  });
-
-  const isConfirmed = isReceiptReceived && receipt.status === "success";
-  const isReverted = isReceiptReceived && receipt.status === "reverted";
+    confirmError,
+    checkStatus,
+    receiptHash,
+    isConfirmed,
+    isPendingConfirmation,
+  } = useReceipt(txHash);
 
   const sendConsolidate = async (
     source: `0x${string}`,
@@ -70,6 +65,22 @@ export const useConsolidate = () => {
       return;
     }
 
+    if (queue.fee > maxFee) {
+      setQueueError(
+        new Error(
+          "The fee exceeds your approved maximum. Close this dialog and review the new fee.",
+        ),
+      );
+      return;
+    }
+
+    let wallet;
+    try {
+      wallet = await signingContext();
+    } catch (error) {
+      setQueueError(error as Error);
+      return;
+    }
     const isOffline = currentConnection?.connector?.id === "offline";
     let unsignedTxRequest: UnsignedTxRequest | undefined;
     if (isOffline) {
@@ -84,6 +95,7 @@ export const useConsolidate = () => {
 
     sendTransaction(
       {
+        ...wallet,
         to: contractAddress,
         value: queue.fee,
         data: generateConsolidateCalldata(source, target),
@@ -130,15 +142,15 @@ export const useConsolidate = () => {
     contractAddress,
     sendError,
     isConfirmed,
-    isReverted,
     isPendingConfirmation: isPendingConfirmation && !!txHash,
     isPendingSignature: (isPendingSignature || !txHash) && !queueError,
     isSendSuccess,
     offlineData,
-    offlineError,
+    offlineError: offlineError ?? sendError ?? undefined,
     queueError,
     sendConsolidate,
-    txHash,
+    txHash: receiptHash,
+    checkStatus,
     reset,
   };
 };

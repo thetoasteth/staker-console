@@ -9,6 +9,7 @@ import {
   ProgressModalSuccess,
 } from "@/modals/ProgressModal";
 import { OfflineTransactionDetails } from "@/types";
+import { formatTransaction } from "@/utils/offline/verify";
 
 interface OfflineProgressProps {
   offlineData?: OfflineTransactionDetails;
@@ -26,13 +27,20 @@ export const OfflineProgress = ({
   queueError,
 }: OfflineProgressProps) => {
   const [signedTx, setSignedTx] = useState<`0x${string}` | undefined>();
+  const [submitting, setSubmitting] = useState(false);
   const [txError, setTxError] = useState<Error | undefined>();
 
-  const { confirmError, isConfirmed, reset, submitTransaction, txHash } =
-    useOfflineTransaction();
+  const {
+    checkStatus,
+    confirmError,
+    isConfirmed,
+    reset,
+    submitTransaction,
+    txHash,
+  } = useOfflineTransaction();
 
   const txDetails = useMemo(
-    () => (offlineData ? JSON.stringify(offlineData.transaction, null, 2) : ""),
+    () => (offlineData ? formatTransaction(offlineData.transaction) : ""),
     [offlineData],
   );
 
@@ -44,16 +52,19 @@ export const OfflineProgress = ({
   }, [offlineData]);
 
   const submitOfflineTransaction = async () => {
-    if (!signedTx || !offlineData) {
+    if (submitting || !signedTx || !offlineData) {
       return;
     }
 
+    setSubmitting(true);
     setTxError(undefined);
 
     try {
       await submitTransaction(signedTx, offlineData);
     } catch (e) {
       setTxError(e as Error);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -66,12 +77,12 @@ export const OfflineProgress = ({
   return (
     <Box className="px-6">
       <Typography className="text-secondaryText">
-        Sign the <b>Unsigned Transaction Hash</b> with your private key using a
+        Sign the <b>Unsigned Transaction</b> with your private key using a
         secure method.
       </Typography>
       <Typography className="text-secondaryText">
         You may use the <b>Signing Hash</b> and <b>Transaction Details</b> to
-        verify the <b>Unsigned Hash</b>.
+        verify the <b>Unsigned Transaction</b>.
       </Typography>
       <Typography className="mb-6 text-secondaryText">
         Please prioritize security to avoid exposing your key.
@@ -81,7 +92,7 @@ export const OfflineProgress = ({
         <Box className="flex flex-col gap-4">
           <Box className="flex flex-col gap-0">
             <Typography className="text-xs text-secondaryText">
-              Unsigned Transaction Hash
+              Unsigned Transaction
             </Typography>
             <CopyToClipboard text={offlineData.unsignedSerialized}>
               <Typography className="font-mono text-sm text-white break-all">
@@ -111,7 +122,15 @@ export const OfflineProgress = ({
           </Box>
           {txHash ? (
             <>
+              {txError && !isConfirmed && (
+                <Typography role="alert">
+                  Broadcast was not acknowledged. Check the transaction hash in
+                  your wallet before trying again.
+                </Typography>
+              )}
               <ProgressModalConfirming
+                onCheckStatus={checkStatus}
+                hash={txHash}
                 confirmationError={confirmError}
                 confirmedMessage="Transaction confirmed"
                 confirmingMessage="Waiting for transaction confirmation"
@@ -141,7 +160,7 @@ export const OfflineProgress = ({
               </Box>
               <Box>
                 <Button
-                  disabled={!signedTx}
+                  disabled={!signedTx || submitting}
                   variant="contained"
                   onClick={submitOfflineTransaction}
                 >

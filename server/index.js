@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { accessSync, constants as fsConstants, mkdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import http from "node:http";
@@ -5,10 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createCache } from "./cache.js";
-import {
-  createDepositBackendManager,
-  parseBeaconUrls,
-} from "./depositBackend.js";
+import { createDepositBackendManager, parseBeaconUrls } from "./depositBackend.js";
 import { createStateStore } from "./state.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +15,7 @@ const DEFAULT_DEPOSIT_BACKEND_BIN = "/usr/local/bin/deposit-backend";
 const DEFAULT_MAINNET_BACKEND_PORT = 18081;
 const DEFAULT_HOODI_BACKEND_PORT = 18082;
 
+const MIN_PASSWORD_LENGTH = 8;
 const MAX_STATE_BODY_BYTES = 4 * 1024;
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
 const MAX_RPC_BATCH_SIZE = 50;
@@ -28,6 +27,7 @@ const LOCAL_ONLY_CSP = [
   "default-src 'self'",
   "base-uri 'self'",
   "object-src 'none'",
+  "form-action 'self'",
   "frame-ancestors 'self' http://localhost:* http://127.0.0.1:*",
   "frame-src 'none'",
   "img-src 'self' data: blob:",
@@ -79,6 +79,7 @@ export const ALLOWED_RPC_METHODS = new Set([
   "eth_getBlockByNumber",
   "eth_getCode",
   "eth_getStorageAt",
+  "eth_getTransactionByHash",
   "eth_getTransactionCount",
   "eth_getTransactionReceipt",
   "eth_maxPriorityFeePerGas",
@@ -105,6 +106,13 @@ function normalizeHttpUrl(raw) {
   }
 }
 
+function publicAppUrl(raw) {
+  const url = normalizeHttpUrl(raw);
+  if (!url) return "";
+  const { username, password, search, hash } = new URL(url);
+  return username || password || search || hash ? "" : url;
+}
+
 function parsePositiveInt(raw, fallback = 0) {
   const trimmed = cleanEnvValue(raw);
   if (!trimmed || !/^\d+$/.test(trimmed)) return fallback;
@@ -119,48 +127,31 @@ function parsePort(raw, fallback) {
 
 export function resolveRuntimeSettings(env = process.env) {
   const explicitHoodiApiUrl =
-    normalizeHttpUrl(env.VITE_HOODI_API_URL) ||
-    normalizeHttpUrl(env.HOODI_API_URL);
+    normalizeHttpUrl(env.VITE_HOODI_API_URL) || normalizeHttpUrl(env.HOODI_API_URL);
   const explicitMainnetApiUrl =
-    normalizeHttpUrl(env.VITE_MAINNET_API_URL) ||
-    normalizeHttpUrl(env.MAINNET_API_URL);
-  const hoodiBeaconUrls = parseBeaconUrls(
-    env.HOODI_BEACON_URL || env.VITE_HOODI_BEACON_URL,
-  );
-  const mainnetBeaconUrls = parseBeaconUrls(
-    env.MAINNET_BEACON_URL || env.VITE_MAINNET_BEACON_URL,
-  );
+    normalizeHttpUrl(env.VITE_MAINNET_API_URL) || normalizeHttpUrl(env.MAINNET_API_URL);
+  const hoodiBeaconUrls = parseBeaconUrls(env.HOODI_BEACON_URL || env.VITE_HOODI_BEACON_URL);
+  const mainnetBeaconUrls = parseBeaconUrls(env.MAINNET_BEACON_URL || env.VITE_MAINNET_BEACON_URL);
   const hoodiRpcUrl =
-    normalizeHttpUrl(env.HOODI_RPC_URL) ||
-    normalizeHttpUrl(env.VITE_HOODI_RPC_URL);
+    normalizeHttpUrl(env.HOODI_RPC_URL) || normalizeHttpUrl(env.VITE_HOODI_RPC_URL);
   const mainnetRpcUrl =
-    normalizeHttpUrl(env.MAINNET_RPC_URL) ||
-    normalizeHttpUrl(env.VITE_MAINNET_RPC_URL);
-  const hoodiAppUrl = normalizeHttpUrl(env.VITE_HOODI_APP_URL);
-  const mainnetAppUrl = normalizeHttpUrl(env.VITE_MAINNET_APP_URL);
+    normalizeHttpUrl(env.MAINNET_RPC_URL) || normalizeHttpUrl(env.VITE_MAINNET_RPC_URL);
+  const hoodiAppUrl = publicAppUrl(env.VITE_HOODI_APP_URL);
+  const mainnetAppUrl = publicAppUrl(env.VITE_MAINNET_APP_URL);
 
-  const depositBackendBin =
-    cleanEnvValue(env.DEPOSIT_BACKEND_BIN) || DEFAULT_DEPOSIT_BACKEND_BIN;
+  const depositBackendBin = cleanEnvValue(env.DEPOSIT_BACKEND_BIN) || DEFAULT_DEPOSIT_BACKEND_BIN;
   const mainnetBackendPort = parsePort(
     env.MAINNET_DEPOSIT_BACKEND_PORT,
     DEFAULT_MAINNET_BACKEND_PORT,
   );
-  const hoodiBackendPort = parsePort(
-    env.HOODI_DEPOSIT_BACKEND_PORT,
-    DEFAULT_HOODI_BACKEND_PORT,
-  );
-  const depositBackendRefreshSlots = parsePositiveInt(
-    env.DEPOSIT_BACKEND_REFRESH_SLOTS,
-    0,
-  );
+  const hoodiBackendPort = parsePort(env.HOODI_DEPOSIT_BACKEND_PORT, DEFAULT_HOODI_BACKEND_PORT);
+  const depositBackendRefreshSlots = parsePositiveInt(env.DEPOSIT_BACKEND_REFRESH_SLOTS, 0);
 
   const useBundledHoodi = !explicitHoodiApiUrl && hoodiBeaconUrls.length > 0;
-  const useBundledMainnet =
-    !explicitMainnetApiUrl && mainnetBeaconUrls.length > 0;
+  const useBundledMainnet = !explicitMainnetApiUrl && mainnetBeaconUrls.length > 0;
 
   const hoodiApiUrl =
-    explicitHoodiApiUrl ||
-    (useBundledHoodi ? `http://127.0.0.1:${hoodiBackendPort}/api` : "");
+    explicitHoodiApiUrl || (useBundledHoodi ? `http://127.0.0.1:${hoodiBackendPort}/api` : "");
   const mainnetApiUrl =
     explicitMainnetApiUrl ||
     (useBundledMainnet ? `http://127.0.0.1:${mainnetBackendPort}/api` : "");
@@ -217,7 +208,12 @@ export function validateJsonRpcPayload(payload) {
   }
 
   for (const item of items) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      Array.isArray(item) ||
+      Object.keys(item).some((key) => !["method", "params", "id", "jsonrpc"].includes(key))
+    ) {
       return {
         ok: false,
         statusCode: 400,
@@ -285,6 +281,26 @@ function sendText(
   res.end(headOnly ? undefined : text);
 }
 
+// Authentication is independent of browser Origin / Fetch Metadata checks.
+function createAuthenticator(password) {
+  if (!password || password.trim().length < MIN_PASSWORD_LENGTH) return null;
+  const digest = (value) => createHash("sha256").update(value).digest();
+  const expected = digest("Basic " + Buffer.from("staker:" + password).toString("base64"));
+  return (req) => timingSafeEqual(expected, digest(req.headers.authorization || ""));
+}
+
+async function readUpstream(response) {
+  const chunks = [];
+  let size = 0;
+  if (!response.body) return Buffer.alloc(0);
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > MAX_UPSTREAM_BODY_BYTES) throw new Error("Upstream response too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
 function isSameOriginWrite(req) {
   const secFetchSite = req.headers["sec-fetch-site"];
   if (
@@ -297,11 +313,7 @@ function isSameOriginWrite(req) {
 
   const origin = req.headers.origin;
   const host = req.headers.host;
-  if (
-    typeof origin === "string" &&
-    origin.length > 0 &&
-    typeof host === "string"
-  ) {
+  if (typeof origin === "string" && origin.length > 0 && typeof host === "string") {
     try {
       const originHost = new URL(origin).host;
       if (originHost !== host) {
@@ -317,7 +329,7 @@ function isSameOriginWrite(req) {
 
 async function readJsonBody(req, maxBytes, { allowArray = false } = {}) {
   const contentType = String(req.headers["content-type"] || "").toLowerCase();
-  if (!contentType.startsWith("application/json")) {
+  if (contentType.split(";")[0].trim() !== "application/json") {
     const err = new Error("Content-Type must be application/json");
     err.statusCode = 415;
     throw err;
@@ -344,14 +356,12 @@ async function readJsonBody(req, maxBytes, { allowArray = false } = {}) {
       : Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
     if (!isValidContainer) {
       const err = new Error(
-        allowArray
-          ? "JSON body must be an object or array"
-          : "JSON body must be an object",
+        allowArray ? "JSON body must be an object or array" : "JSON body must be an object",
       );
       err.statusCode = 400;
       throw err;
     }
-    return { parsed, raw };
+    return { parsed };
   } catch (err) {
     if (err.statusCode) throw err;
     const parseErr = new Error("Invalid JSON body");
@@ -360,7 +370,7 @@ async function readJsonBody(req, maxBytes, { allowArray = false } = {}) {
   }
 }
 
-async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl }) {
+async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl, fresh }) {
   const gateway = cleanEnvValue(gatewayUrl);
   let targetUrl;
 
@@ -381,6 +391,7 @@ async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl }) {
   const response = await fetchImpl(targetUrl, {
     method: "GET",
     headers: {
+      ...(fresh && { "Cache-Control": "no-cache" }),
       Accept: "application/json",
       "User-Agent": "staker-console-pocket/1.0",
     },
@@ -388,16 +399,10 @@ async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl }) {
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > MAX_UPSTREAM_BODY_BYTES) {
-    const err = new Error("Upstream response exceeded size limit");
-    err.statusCode = 502;
-    throw err;
-  }
+  const buffer = await readUpstream(response);
 
   const body = buffer.toString("utf8");
-  const contentType =
-    response.headers.get("content-type") || "application/json; charset=utf-8";
+  const contentType = "application/json; charset=utf-8";
 
   if (response.status >= 500) {
     const err = new Error(`Upstream returned HTTP ${response.status}`);
@@ -426,15 +431,9 @@ async function forwardJsonRpc(rpcUrl, rawBody, { fetchImpl }) {
     signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
   });
 
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > MAX_UPSTREAM_BODY_BYTES) {
-    const err = new Error("RPC response exceeded size limit");
-    err.statusCode = 502;
-    throw err;
-  }
+  const buffer = await readUpstream(response);
 
-  const contentType =
-    response.headers.get("content-type") || "application/json; charset=utf-8";
+  const contentType = "application/json; charset=utf-8";
 
   return {
     status: response.status,
@@ -464,11 +463,7 @@ function resolveStaticPath(distDir, pathname) {
     return null;
   }
 
-  if (
-    decoded.includes("\0") ||
-    decoded.includes("\\") ||
-    decoded.split("/").includes("..")
-  ) {
+  if (decoded.includes("\0") || decoded.includes("\\") || decoded.split("/").includes("..")) {
     return null;
   }
 
@@ -512,6 +507,8 @@ export function createAppServer(options = {}) {
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(dataDir, "cache"), { recursive: true });
 
+  const authenticate = createAuthenticator(env.CONSOLE_PASSWORD);
+  let pending = 0;
   const cache = createCache({ dataDir });
   const stateStore = createStateStore({ dataDir });
   const settings = resolveRuntimeSettings(env);
@@ -571,6 +568,7 @@ export function createAppServer(options = {}) {
     }
 
     const { pathname } = parsedUrl;
+    let counted = false;
 
     try {
       // 1. Health endpoint
@@ -585,23 +583,57 @@ export function createAppServer(options = {}) {
           dataWritable ? 200 : 503,
           {
             status: dataWritable ? "ok" : "degraded",
-            service: "staker-console",
-            dataDirWritable: dataWritable,
-            networks: {
-              hoodi: settings.hoodiEnabled,
-              mainnet: settings.mainnetEnabled,
-            },
-            rpc: {
-              hoodi: settings.hoodiRpcEnabled,
-              mainnet: settings.mainnetRpcEnabled,
-            },
-            bundledBackends: depositBackendManager.getStatus(),
-            configured: Boolean(settings.hoodiEnabled || settings.mainnetEnabled),
+            ...(authenticate?.(req) && {
+              service: "staker-console",
+              dataDirWritable: dataWritable,
+              networks: {
+                hoodi: settings.hoodiEnabled,
+                mainnet: settings.mainnetEnabled,
+              },
+              rpc: {
+                hoodi: settings.hoodiRpcEnabled,
+                mainnet: settings.mainnetRpcEnabled,
+              },
+              bundledBackends: depositBackendManager.getStatus(),
+              configured: Boolean(settings.hoodiEnabled || settings.mainnetEnabled),
+            }),
           },
           {},
           headOnly,
         );
         return;
+      }
+
+      if (!authenticate) {
+        sendText(
+          res,
+          503,
+          `Set CONSOLE_PASSWORD to a strong password of at least ${MIN_PASSWORD_LENGTH} characters, then restart.`,
+          undefined,
+          { "Cache-Control": "no-store" },
+          headOnly,
+        );
+        return;
+      }
+      if (!authenticate(req)) {
+        sendJson(
+          res,
+          401,
+          { error: "Authentication required" },
+          {
+            "WWW-Authenticate": 'Basic realm="Staker Console", charset="UTF-8"',
+          },
+          headOnly,
+        );
+        return;
+      }
+      if (pathname.startsWith("/api/") || pathname.startsWith("/rpc/")) {
+        if (pending >= 32) {
+          sendJson(res, 429, { error: "Too many concurrent requests" }, {}, headOnly);
+          return;
+        }
+        pending++;
+        counted = true;
       }
 
       // 2. Runtime configuration script for SPA
@@ -663,7 +695,7 @@ export function createAppServer(options = {}) {
           return;
         }
 
-        const { parsed, raw } = await readJsonBody(req, MAX_RPC_BODY_BYTES, {
+        const { parsed } = await readJsonBody(req, MAX_RPC_BODY_BYTES, {
           allowArray: true,
         });
         const validation = validateJsonRpcPayload(parsed);
@@ -673,7 +705,7 @@ export function createAppServer(options = {}) {
         }
 
         try {
-          const rpcResult = await forwardJsonRpc(rpcUrl, raw, { fetchImpl });
+          const rpcResult = await forwardJsonRpc(rpcUrl, JSON.stringify(parsed), { fetchImpl });
           res.writeHead(
             rpcResult.status,
             defaultHeaders({
@@ -706,9 +738,7 @@ export function createAppServer(options = {}) {
         const isHoodi = pathname.startsWith("/api/hoodi/");
         const networkKey = isHoodi ? "hoodi" : "mainnet";
         const baseUrl = isHoodi ? settings.hoodiApiUrl : settings.mainnetApiUrl;
-        const isBundled = isHoodi
-          ? settings.useBundledHoodi
-          : settings.useBundledMainnet;
+        const isBundled = isHoodi ? settings.useBundledHoodi : settings.useBundledMainnet;
         if (!baseUrl) {
           sendJson(
             res,
@@ -727,16 +757,24 @@ export function createAppServer(options = {}) {
           return;
         }
 
+        if (isBundled && subpath.startsWith("/v1/builder")) {
+          sendJson(res, 501, { error: "Builder API unsupported by bundled backend" }, {}, headOnly);
+          return;
+        }
         const upstreamUrl = buildUpstreamApiUrl(baseUrl, subpath);
         const cacheKey = `${networkKey}:${subpath.toLowerCase()}`;
 
         try {
-          const result = await cache.getOrFetch(cacheKey, route.ttlMs, () =>
+          const fresh = parsedUrl.searchParams.get("fresh") === "1";
+          const read = () =>
             fetchUpstream(upstreamUrl, {
+              fresh,
               gatewayUrl: isBundled ? "" : env.POCKETS_HTTPS_GATEWAY,
               fetchImpl,
-            }),
-          );
+            });
+          const result = fresh
+            ? { ...(await read()), cacheStatus: "BYPASS" }
+            : await cache.getOrFetch(cacheKey, route.ttlMs, read);
           const payload = Buffer.from(result.body, "utf8");
           res.writeHead(
             result.status,
@@ -812,11 +850,11 @@ export function createAppServer(options = {}) {
         );
       }
     } catch (err) {
-      const statusCode =
-        err && typeof err.statusCode === "number" ? err.statusCode : 500;
-      const message =
-        statusCode >= 500 ? "Internal server error" : err.message || "Request error";
+      const statusCode = err && typeof err.statusCode === "number" ? err.statusCode : 500;
+      const message = statusCode >= 500 ? "Internal server error" : err.message || "Request error";
       sendJson(res, statusCode, { error: message }, {}, headOnly);
+    } finally {
+      if (counted) pending--;
     }
   });
 
@@ -833,8 +871,8 @@ export function createAppServer(options = {}) {
 
 export function startServer(options = {}) {
   const env = options.env || process.env;
-  const host = options.host || env.HOST || "0.0.0.0";
-  const rawPort = options.port !== undefined ? options.port : env.PORT ?? "8080";
+  const host = options.host || env.HOST || "127.0.0.1";
+  const rawPort = options.port !== undefined ? options.port : (env.PORT ?? "8080");
   const port = Number(rawPort);
 
   const app = createAppServer(options);

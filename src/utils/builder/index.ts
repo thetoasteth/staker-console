@@ -1,11 +1,11 @@
 import { getPublicClient } from "@wagmi/core";
 import BigNumber from "bignumber.js";
 
-import { config } from "@/config/wagmi";
 import {
   getBuilderDepositContractAddress,
   getBuilderExitContractAddress,
 } from "@/config/networks";
+import { config } from "@/config/wagmi";
 import { isHexOfByteLength, isValidPubkey } from "@/utils/hex";
 
 export const BUILDER_MIN_DEPOSIT = new BigNumber(1);

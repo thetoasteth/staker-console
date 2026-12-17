@@ -27,7 +27,9 @@ export const BuilderFeeWarning = ({
         {toTitleCase(label)} Fee
       </Typography>
       <Typography className="text-white">
-        {fee === undefined ? "Loading..." : formatFee(fee)}
+        {fee === undefined
+          ? "Waiting for a fee quote…"
+          : `${formatFee(fee)} (${fee.toString()} wei)`}
       </Typography>
     </Box>
 

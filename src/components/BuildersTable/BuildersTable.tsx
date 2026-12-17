@@ -240,23 +240,29 @@ export const BuildersTable: React.FC = () => {
         onTopUp={setTopUpBuilder}
       />
 
-      <BuilderTopUpModal
-        builder={topUpBuilder}
-        onClose={() => setTopUpBuilder(null)}
-        onSuccess={() => refetch()}
-      />
+      {topUpBuilder && (
+        <BuilderTopUpModal
+          builder={topUpBuilder}
+          onClose={() => setTopUpBuilder(null)}
+          onSuccess={() => refetch()}
+        />
+      )}
 
-      <BuilderDepositModal
-        open={isDepositOpen}
-        onClose={() => setIsDepositOpen(false)}
-        onSuccess={() => refetch()}
-      />
+      {isDepositOpen && (
+        <BuilderDepositModal
+          open={isDepositOpen}
+          onClose={() => setIsDepositOpen(false)}
+          onSuccess={() => refetch()}
+        />
+      )}
 
-      <BuilderExitModal
-        builder={exitBuilder}
-        onClose={() => setExitBuilder(null)}
-        onSuccess={() => refetch()}
-      />
+      {exitBuilder && (
+        <BuilderExitModal
+          builder={exitBuilder}
+          onClose={() => setExitBuilder(null)}
+          onSuccess={() => refetch()}
+        />
+      )}
     </Box>
   );
 };

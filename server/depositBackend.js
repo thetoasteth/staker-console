@@ -110,13 +110,17 @@ export function createDepositBackendManager({
 
     entry.state = "running";
     const child = spawnImpl(binaryPath, args, {
+      // Do not pass console authentication or unrelated node secrets to Go.
+      env: { PATH: process.env.PATH },
       stdio: ["ignore", "pipe", "pipe"],
     });
     entry.child = child;
 
     const prefix = `[deposit-backend:${entry.key}]`;
-    pipePrefixedLines(child.stdout, prefix, log);
-    pipePrefixedLines(child.stderr, prefix, logError);
+    const redact = (write) => (line) =>
+      write(line.replace(/https?:\/\/[^\s"]+/gi, "[redacted endpoint]"));
+    pipePrefixedLines(child.stdout, prefix, redact(log));
+    pipePrefixedLines(child.stderr, prefix, redact(logError));
 
     child.once("error", (err) => {
       if (entry.child === child) {
@@ -149,10 +153,7 @@ export function createDepositBackendManager({
 
   function scheduleRestart(entry) {
     if (stopping) return;
-    const delayMs = Math.min(
-      MIN_BACKOFF_MS * 2 ** Math.min(entry.restarts, 5),
-      MAX_BACKOFF_MS,
-    );
+    const delayMs = Math.min(MIN_BACKOFF_MS * 2 ** Math.min(entry.restarts, 5), MAX_BACKOFF_MS);
     entry.restarts += 1;
     entry.state = "restarting";
     entry.restartTimer = setTimeout(() => {

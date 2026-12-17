@@ -1,6 +1,6 @@
 import { Box, Typography, Button } from "@mui/material";
 import React, { useState, useMemo, useEffect } from "react";
-import { useConnection, useConnections } from "wagmi";
+import { useConnection } from "wagmi";
 
 import { ConsolidationSourceValidatorsTable } from "@/components/ConsolidationSourceValidatorsTable";
 import { FilterInput } from "@/components/Input";
@@ -22,8 +22,8 @@ import { ConsolidateEntry } from "@/types/consolidate";
 import { Credentials, Validator, ValidatorStatus } from "@/types/validator";
 
 const Consolidate: React.FC = () => {
-  const [currentConnection] = useConnections();
-  const { address } = useConnection();
+  const currentConnection = useConnection();
+  const { address } = currentConnection;
   const { selectedValidator, setSelectedValidator } = useSelectedValidator();
   const { allowSendMany } = useSendMany();
   const { data: validatorData } = useValidators();
@@ -34,6 +34,7 @@ const Consolidate: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showInfoModal, setShowInfoModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [maxFee, setMaxFee] = useState(0n);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [preferSync, setPreferSync] = useState(false);
   const [showTargetSelectionModal, setShowTargetSelectionModal] =
@@ -140,7 +141,8 @@ const Consolidate: React.FC = () => {
     setShowConfirmModal(true);
   };
 
-  const handleConfirmConsolidate = () => {
+  const handleConfirmConsolidate = (fee: bigint) => {
+    setMaxFee(fee);
     if (!targetValidator || sourceValidators.length === 0) {
       return;
     }
@@ -344,20 +346,25 @@ const Consolidate: React.FC = () => {
               targetValidator={targetValidator}
               sourceValidators={sourceValidators}
             />
-          ) : isOffline ? (
-            <OfflineMultiModal
-              open={showProgressModal}
-              onClose={handleCloseProgressModal}
-              title="Offline Consolidate"
-              transactions={committedTransactions}
-              type="consolidate"
-            />
           ) : (
-            <ConsolidateProgressModal
-              open={showProgressModal}
-              onClose={handleCloseProgressModal}
-              consolidateEntries={consolidateEntries}
-            />
+            showProgressModal &&
+            (isOffline ? (
+              <OfflineMultiModal
+                maxFee={maxFee}
+                open={showProgressModal}
+                onClose={handleCloseProgressModal}
+                title="Offline Consolidate"
+                transactions={committedTransactions}
+                type="consolidate"
+              />
+            ) : (
+              <ConsolidateProgressModal
+                maxFee={maxFee}
+                open={showProgressModal}
+                onClose={handleCloseProgressModal}
+                consolidateEntries={consolidateEntries}
+              />
+            ))
           )}
         </>
       )}

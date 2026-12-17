@@ -1,6 +1,6 @@
 import { Box, Typography, Button } from "@mui/material";
 import React, { useState, useMemo } from "react";
-import { useConnections } from "wagmi";
+import { useConnection } from "wagmi";
 
 import { Meta } from "@/components/Meta";
 import { UpgradeValidatorsTable } from "@/components/UpgradeValidatorsTable";
@@ -17,11 +17,12 @@ import { ConsolidateEntry } from "@/types";
 import { Credentials, Validator, ValidatorStatus } from "@/types/validator";
 
 const Upgrade: React.FC = () => {
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
   const { allowSendMany } = useSendMany();
   const { data: validatorData } = useValidators();
   const [selectedPubkeys, setSelectedPubkeys] = useState<string[]>([]);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [maxFee, setMaxFee] = useState(0n);
   const [showProgressModal, setShowProgressModal] = useState(false);
   const [preferSync, setPreferSync] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -44,7 +45,8 @@ const Upgrade: React.FC = () => {
     setShowConfirmModal(true);
   };
 
-  const handleConfirmUpgrade = () => {
+  const handleConfirmUpgrade = (fee: bigint) => {
+    setMaxFee(fee);
     setShowConfirmModal(false);
     setCommittedTransactions(consolidateEntries);
     setShowProgressModal(true);
@@ -136,20 +138,25 @@ const Upgrade: React.FC = () => {
           onUseSync={() => setPreferSync(true)}
           validators={selectedValidatorObjects}
         />
-      ) : isOffline ? (
-        <OfflineMultiModal
-          open={showProgressModal}
-          onClose={handleCloseProgressModal}
-          title="Offline Upgrade"
-          transactions={committedTransactions}
-          type="consolidate"
-        />
       ) : (
-        <UpgradeProgressModal
-          open={showProgressModal}
-          onClose={handleCloseProgressModal}
-          consolidateEntries={consolidateEntries}
-        />
+        showProgressModal &&
+        (isOffline ? (
+          <OfflineMultiModal
+            maxFee={maxFee}
+            open={showProgressModal}
+            onClose={handleCloseProgressModal}
+            title="Offline Upgrade"
+            transactions={committedTransactions}
+            type="consolidate"
+          />
+        ) : (
+          <UpgradeProgressModal
+            maxFee={maxFee}
+            open={showProgressModal}
+            onClose={handleCloseProgressModal}
+            consolidateEntries={consolidateEntries}
+          />
+        ))
       )}
 
       <UpgradeInfoModal

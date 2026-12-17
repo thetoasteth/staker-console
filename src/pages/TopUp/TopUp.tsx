@@ -148,11 +148,13 @@ const TopUp: React.FC = () => {
         onConfirm={handleConfirmTopUp}
       />
 
-      <TopUpProgressModal
-        entries={entries}
-        open={showProgressModal}
-        onClose={handleCloseProgressModal}
-      />
+      {showProgressModal && (
+        <TopUpProgressModal
+          entries={entries}
+          open={showProgressModal}
+          onClose={handleCloseProgressModal}
+        />
+      )}
 
       <TopUpInfoModal
         open={showInfoModal}

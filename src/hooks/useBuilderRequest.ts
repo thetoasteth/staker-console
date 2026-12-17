@@ -1,11 +1,6 @@
 import BigNumber from "bignumber.js";
 import { useRef, useState } from "react";
-import {
-  useChainId,
-  useConnections,
-  useSendTransaction,
-  useWaitForTransactionReceipt,
-} from "wagmi";
+import { useChainId, useConnection, useSendTransaction } from "wagmi";
 
 import {
   getBuilderDepositContractAddress,
@@ -26,18 +21,22 @@ import {
   resetUnsignedTx,
   UnsignedTxRequest,
 } from "@/utils/offline";
-import { FeeLevel, getFeeLevel, isFeeLevelHigher } from "@/utils/queue";
+
+import { fetchBuilder } from "./useBuilderLookup";
+import { useReceipt } from "./useReceipt";
+import { useSigningContext } from "./useSigningContext";
 
 interface BuilderRequest {
   to: `0x${string}`;
   getFee: () => Promise<bigint | undefined>;
+  newPubkey?: string;
   getData: () => `0x${string}`;
   getValue: (fee: bigint) => bigint;
 }
 
 export const useBuilderRequest = () => {
   const chainId = useChainId();
-  const [currentConnection] = useConnections();
+  const currentConnection = useConnection();
   const [offlineData, setOfflineData] = useState<
     OfflineTransactionDetails | undefined
   >();
@@ -49,7 +48,7 @@ export const useBuilderRequest = () => {
     fee: bigint;
     request: BuilderRequest;
   } | null>(null);
-  const approvedFeeLevelRef = useRef<FeeLevel>("normal");
+  const approvedFeeRef = useRef<bigint | undefined>(undefined);
 
   const {
     mutate: sendTransaction,
@@ -58,16 +57,9 @@ export const useBuilderRequest = () => {
     reset: resetSendTransaction,
   } = useSendTransaction();
 
-  const {
-    data: receipt,
-    isSuccess: isReceiptReceived,
-    error: confirmError,
-  } = useWaitForTransactionReceipt({
-    hash: txHash,
-  });
-
-  const isConfirmed = isReceiptReceived && receipt.status === "success";
-  const isReverted = isReceiptReceived && receipt.status === "reverted";
+  const signingContext = useSigningContext();
+  const { confirmError, checkStatus, receiptHash, isConfirmed } =
+    useReceipt(txHash);
 
   const sendRequest = async (request: BuilderRequest) => {
     setOfflineData(undefined);
@@ -88,7 +80,7 @@ export const useBuilderRequest = () => {
       return;
     }
 
-    if (isFeeLevelHigher(getFeeLevel(fee), approvedFeeLevelRef.current)) {
+    if (approvedFeeRef.current === undefined || fee > approvedFeeRef.current) {
       setFeeReview({ fee, request });
       return;
     }
@@ -97,18 +89,30 @@ export const useBuilderRequest = () => {
   };
 
   const dispatchRequest = async (
-    { to, getData, getValue }: BuilderRequest,
+    { to, getData, getValue, newPubkey }: BuilderRequest,
     fee: bigint,
   ) => {
     let data: `0x${string}`;
-
+    const verifyBeforeBroadcast = async () => {
+      if (newPubkey && (await fetchBuilder(newPubkey, chainId))) {
+        throw new Error("Builder already exists. Use Top-Up to add funds.");
+      }
+    };
     try {
+      await verifyBeforeBroadcast();
       data = getData();
     } catch (e) {
       setPrepareError(e as Error);
       return;
     }
 
+    let wallet;
+    try {
+      wallet = await signingContext();
+    } catch (error) {
+      setPrepareError(error as Error);
+      return;
+    }
     const isOffline = currentConnection?.connector?.id === "offline";
     let unsignedTxRequest: UnsignedTxRequest | undefined;
     if (isOffline) {
@@ -121,10 +125,9 @@ export const useBuilderRequest = () => {
       }
     }
 
-    approvedFeeLevelRef.current = "normal";
-
     sendTransaction(
       {
+        ...wallet,
         to,
         value: getValue(fee),
         data,
@@ -148,7 +151,7 @@ export const useBuilderRequest = () => {
       try {
         const offline = await unsignedTxRequest.promise;
         if (offline) {
-          setOfflineData(offline);
+          setOfflineData({ ...offline, verifyBeforeBroadcast });
         }
       } catch (e) {
         console.error(e);
@@ -174,6 +177,7 @@ export const useBuilderRequest = () => {
     const amountInEther = new BigNumber(deposit.amount).shiftedBy(-9);
 
     return sendRequest({
+      newPubkey: `0x${deposit.pubkey.toLowerCase()}`,
       to: getBuilderDepositContractAddress(chainId),
       getFee: () => getBuilderDepositFee(chainId),
       getData: () =>
@@ -196,8 +200,7 @@ export const useBuilderRequest = () => {
     });
 
   const approveFee = (fee: bigint | undefined) => {
-    approvedFeeLevelRef.current =
-      fee === undefined ? "normal" : getFeeLevel(fee);
+    approvedFeeRef.current = fee;
   };
 
   const signAnyway = () => {
@@ -230,15 +233,15 @@ export const useBuilderRequest = () => {
       (isPendingSignature || !txHash) &&
       !prepareError &&
       !feeReview,
-    isReverted,
     offlineData,
-    offlineError,
+    offlineError: offlineError ?? prepareError ?? sendError ?? undefined,
     reset,
     sendBuilderDeposit,
     sendBuilderExit,
     sendBuilderTopUp,
     sendError: sendError ?? (prepareError as unknown as typeof sendError),
     signAnyway,
-    txHash,
+    txHash: receiptHash,
+    checkStatus,
   };
 };

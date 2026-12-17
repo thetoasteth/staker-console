@@ -1,8 +1,8 @@
 import { getPublicClient } from "@wagmi/core";
 import BigNumber from "bignumber.js";
 
-import { config } from "@/config/wagmi";
 import { getWithdrawContractAddress } from "@/config/networks";
+import { config } from "@/config/wagmi";
 import { Queue } from "@/types";
 import { isValidPubkey } from "@/utils/hex";
 import { getQueue } from "@/utils/queue";

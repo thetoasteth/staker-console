@@ -4,10 +4,10 @@ import {
   TransactionSerializable,
   serializeTransaction,
   keccak256,
-  type Chain,
   PublicClient,
+  createPublicClient,
+  http,
 } from "viem";
-import { createPublicClient, http } from "viem"; // For provider
 
 import { OfflineTransactionDetails } from "@/types";
 import { getCurrentUnsignedTxToken, resolveUnsignedTx } from "@/utils/offline";
@@ -48,9 +48,9 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
 
             const requestToken = getCurrentUnsignedTxToken();
 
-            let preparedTx = await publicClient.prepareTransactionRequest({
-              account: address,
+            const preparedTx = await publicClient.prepareTransactionRequest({
               ...(params[0] as any),
+              account: address,
               chainId,
             });
 
@@ -115,6 +115,9 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
         chainId?: number;
       } = {}) {
         const connectedChainId = requestedChainId || chainId;
+        if (!config.chains.some((c) => c.id === connectedChainId))
+          throw new Error("Unsupported network");
+        chainId = connectedChainId;
 
         if (!address) {
           throw new Error("Address not specified for OfflineConnector");
@@ -144,17 +147,11 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
         return !!address;
       },
       async switchChain({ chainId: newChainId }) {
+        const chain = config.chains.find((c) => c.id === newChainId);
+        if (!chain) throw new Error("Unsupported network");
         chainId = newChainId;
         config.emitter.emit("change", { chainId });
-        return (
-          config.chains.find((chain) => chain.id === chainId) ??
-          ({
-            id: chainId,
-            name: "Unknown Chain",
-            nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-            rpcUrls: { default: { http: [] }, public: { http: [] } },
-          } as Chain)
-        );
+        return chain;
       },
       onAccountsChanged() {},
       onChainChanged() {},
@@ -172,9 +169,7 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
         }
         const rpcUrl = chain.rpcUrls.default.http[0];
         if (!rpcUrl) {
-          throw new Error(
-            `No local RPC endpoint configured for ${chain.name}`,
-          );
+          throw new Error(`No local RPC endpoint configured for ${chain.name}`);
         }
         const publicClient = createPublicClient({
           chain,

@@ -53,9 +53,8 @@ export const OfflineConnectModal = ({
         <Box className="flex flex-col gap-2 mb-4">
           {initialAddress ? (
             <Typography>
-              This browser session previously connected to an offline wallet at
-              this address. Confirm below to reconnect, or enter a different
-              address.
+              This console previously saved an offline wallet at this address.
+              Confirm below to reconnect, or enter a different address.
             </Typography>
           ) : (
             <>

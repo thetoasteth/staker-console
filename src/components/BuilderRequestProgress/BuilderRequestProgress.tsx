@@ -1,5 +1,4 @@
 import { Box, Button, Typography } from "@mui/material";
-import { WaitForTransactionReceiptErrorType } from "@wagmi/core";
 import React from "react";
 
 import { OfflineProgress } from "@/components/OfflineProgress";
@@ -10,10 +9,6 @@ import {
   ProgressModalSigning,
   ProgressModalSuccess,
 } from "@/modals/ProgressModal";
-
-const REVERTED_ERROR = new Error(
-  "Transaction reverted on-chain",
-) as unknown as WaitForTransactionReceiptErrorType;
 
 interface BuilderRequestProgressProps {
   children?: React.ReactNode;
@@ -41,8 +36,8 @@ export const BuilderRequestProgress = ({
       <Box className="px-6">
         <QueueFeeWarning fee={request.feeReview} type={feeLabel}>
           <Typography className="mt-3 text-sm text-white">
-            The current fee is above normal. Signing now pays the fee shown
-            above.
+            The fee changed. Signing now pays {request.feeReview.toString()}{" "}
+            wei.
           </Typography>
           <Box className="mt-4 flex justify-end gap-2">
             {feeReviewActions}
@@ -83,13 +78,12 @@ export const BuilderRequestProgress = ({
         signingMessage="Signing transaction with your wallet"
       />
       <ProgressModalConfirming
-        confirmationError={
-          request.confirmError ?? (request.isReverted ? REVERTED_ERROR : null)
-        }
+        confirmationError={request.confirmError}
         confirmedMessage="Transaction confirmed"
         confirmingMessage="Waiting for transaction confirmation"
         isWaiting={request.isPendingSignature || !!request.sendError}
-        onRetry={onRetry}
+        hash={request.txHash}
+        onCheckStatus={request.checkStatus}
         success={request.isConfirmed}
         waitingMessage="Waiting for signature"
       />
