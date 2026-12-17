@@ -5,10 +5,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createCache } from "./cache.js";
+import {
+  createDepositBackendManager,
+  parseBeaconUrls,
+} from "./depositBackend.js";
 import { createStateStore } from "./state.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIST_DIR = path.resolve(__dirname, "..", "dist");
+const DEFAULT_DEPOSIT_BACKEND_BIN = "/usr/local/bin/deposit-backend";
+const DEFAULT_MAINNET_BACKEND_PORT = 18081;
+const DEFAULT_HOODI_BACKEND_PORT = 18082;
 
 const MAX_STATE_BODY_BYTES = 4 * 1024;
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
@@ -21,12 +28,12 @@ const LOCAL_ONLY_CSP = [
   "default-src 'self'",
   "base-uri 'self'",
   "object-src 'none'",
-  "frame-ancestors 'self'",
+  "frame-ancestors 'self' http://localhost:* http://127.0.0.1:*",
   "frame-src 'none'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",
-  "script-src 'self' moz-extension: chrome-extension:",
+  "script-src 'self' 'wasm-unsafe-eval' moz-extension: chrome-extension:",
   "connect-src 'self'",
   "worker-src 'self' blob:",
 ].join("; ");
@@ -98,13 +105,31 @@ function normalizeHttpUrl(raw) {
   }
 }
 
+function parsePositiveInt(raw, fallback = 0) {
+  const trimmed = cleanEnvValue(raw);
+  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback;
+  const num = Number(trimmed);
+  return Number.isSafeInteger(num) && num > 0 ? num : fallback;
+}
+
+function parsePort(raw, fallback) {
+  const port = parsePositiveInt(raw, fallback);
+  return port >= 1 && port <= 65535 ? port : fallback;
+}
+
 export function resolveRuntimeSettings(env = process.env) {
-  const hoodiApiUrl =
+  const explicitHoodiApiUrl =
     normalizeHttpUrl(env.VITE_HOODI_API_URL) ||
     normalizeHttpUrl(env.HOODI_API_URL);
-  const mainnetApiUrl =
+  const explicitMainnetApiUrl =
     normalizeHttpUrl(env.VITE_MAINNET_API_URL) ||
     normalizeHttpUrl(env.MAINNET_API_URL);
+  const hoodiBeaconUrls = parseBeaconUrls(
+    env.HOODI_BEACON_URL || env.VITE_HOODI_BEACON_URL,
+  );
+  const mainnetBeaconUrls = parseBeaconUrls(
+    env.MAINNET_BEACON_URL || env.VITE_MAINNET_BEACON_URL,
+  );
   const hoodiRpcUrl =
     normalizeHttpUrl(env.HOODI_RPC_URL) ||
     normalizeHttpUrl(env.VITE_HOODI_RPC_URL);
@@ -114,9 +139,43 @@ export function resolveRuntimeSettings(env = process.env) {
   const hoodiAppUrl = normalizeHttpUrl(env.VITE_HOODI_APP_URL);
   const mainnetAppUrl = normalizeHttpUrl(env.VITE_MAINNET_APP_URL);
 
+  const depositBackendBin =
+    cleanEnvValue(env.DEPOSIT_BACKEND_BIN) || DEFAULT_DEPOSIT_BACKEND_BIN;
+  const mainnetBackendPort = parsePort(
+    env.MAINNET_DEPOSIT_BACKEND_PORT,
+    DEFAULT_MAINNET_BACKEND_PORT,
+  );
+  const hoodiBackendPort = parsePort(
+    env.HOODI_DEPOSIT_BACKEND_PORT,
+    DEFAULT_HOODI_BACKEND_PORT,
+  );
+  const depositBackendRefreshSlots = parsePositiveInt(
+    env.DEPOSIT_BACKEND_REFRESH_SLOTS,
+    0,
+  );
+
+  const useBundledHoodi = !explicitHoodiApiUrl && hoodiBeaconUrls.length > 0;
+  const useBundledMainnet =
+    !explicitMainnetApiUrl && mainnetBeaconUrls.length > 0;
+
+  const hoodiApiUrl =
+    explicitHoodiApiUrl ||
+    (useBundledHoodi ? `http://127.0.0.1:${hoodiBackendPort}/api` : "");
+  const mainnetApiUrl =
+    explicitMainnetApiUrl ||
+    (useBundledMainnet ? `http://127.0.0.1:${mainnetBackendPort}/api` : "");
+
   return {
     hoodiApiUrl,
     mainnetApiUrl,
+    hoodiBeaconUrls,
+    mainnetBeaconUrls,
+    useBundledHoodi,
+    useBundledMainnet,
+    hoodiBackendPort,
+    mainnetBackendPort,
+    depositBackendBin,
+    depositBackendRefreshSlots,
     hoodiRpcUrl,
     mainnetRpcUrl,
     hoodiAppUrl,
@@ -457,6 +516,30 @@ export function createAppServer(options = {}) {
   const stateStore = createStateStore({ dataDir });
   const settings = resolveRuntimeSettings(env);
 
+  const bundledNetworks = [];
+  if (settings.useBundledMainnet) {
+    bundledNetworks.push({
+      key: "mainnet",
+      port: settings.mainnetBackendPort,
+      beaconUrls: settings.mainnetBeaconUrls,
+      refreshInterval: settings.depositBackendRefreshSlots || undefined,
+    });
+  }
+  if (settings.useBundledHoodi) {
+    bundledNetworks.push({
+      key: "hoodi",
+      port: settings.hoodiBackendPort,
+      beaconUrls: settings.hoodiBeaconUrls,
+      refreshInterval: settings.depositBackendRefreshSlots || undefined,
+    });
+  }
+
+  const depositBackendManager = createDepositBackendManager({
+    binaryPath: options.depositBackendBin || settings.depositBackendBin,
+    networks: bundledNetworks,
+    spawnImpl: options.spawnImpl,
+  });
+
   function checkDataDirWritable() {
     try {
       accessSync(dataDir, fsConstants.R_OK | fsConstants.W_OK);
@@ -512,6 +595,7 @@ export function createAppServer(options = {}) {
               hoodi: settings.hoodiRpcEnabled,
               mainnet: settings.mainnetRpcEnabled,
             },
+            bundledBackends: depositBackendManager.getStatus(),
             configured: Boolean(settings.hoodiEnabled || settings.mainnetEnabled),
           },
           {},
@@ -622,6 +706,9 @@ export function createAppServer(options = {}) {
         const isHoodi = pathname.startsWith("/api/hoodi/");
         const networkKey = isHoodi ? "hoodi" : "mainnet";
         const baseUrl = isHoodi ? settings.hoodiApiUrl : settings.mainnetApiUrl;
+        const isBundled = isHoodi
+          ? settings.useBundledHoodi
+          : settings.useBundledMainnet;
         if (!baseUrl) {
           sendJson(
             res,
@@ -646,7 +733,7 @@ export function createAppServer(options = {}) {
         try {
           const result = await cache.getOrFetch(cacheKey, route.ttlMs, () =>
             fetchUpstream(upstreamUrl, {
-              gatewayUrl: env.POCKETS_HTTPS_GATEWAY,
+              gatewayUrl: isBundled ? "" : env.POCKETS_HTTPS_GATEWAY,
               fetchImpl,
             }),
           );
@@ -737,6 +824,7 @@ export function createAppServer(options = {}) {
     server,
     cache,
     stateStore,
+    depositBackendManager,
     settings,
     dataDir,
     distDir,
@@ -755,6 +843,10 @@ export function startServer(options = {}) {
     app.server.once("error", reject);
     app.server.listen(port, host, () => {
       app.server.off("error", reject);
+      app.depositBackendManager.start();
+      app.server.once("close", () => {
+        void app.depositBackendManager.stop();
+      });
       const addr = app.server.address();
       resolve({
         ...app,
@@ -770,13 +862,17 @@ const isDirectExecution =
 
 if (isDirectExecution) {
   startServer()
-    .then(({ server, host, port, dataDir }) => {
+    .then(({ server, depositBackendManager, host, port, dataDir }) => {
       console.log(`Staker Console listening on http://${host}:${port} (data: ${dataDir})`);
 
       const shutdown = (signal) => {
         console.log(`Received ${signal}, shutting down gracefully...`);
-        server.close(() => process.exit(0));
-        setTimeout(() => process.exit(1), 5000).unref();
+        const forceExit = setTimeout(() => process.exit(1), 6000);
+        forceExit.unref();
+        Promise.allSettled([
+          depositBackendManager.stop(),
+          new Promise((resolve) => server.close(resolve)),
+        ]).finally(() => process.exit(0));
       };
 
       process.on("SIGTERM", () => shutdown("SIGTERM"));

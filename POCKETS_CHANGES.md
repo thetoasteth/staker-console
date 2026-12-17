@@ -5,3 +5,5 @@
 - Remove Reown Cloud and third-party defaults in favor of local browser wallets, same-origin execution RPC proxying, and strict local-only CSP
 - Add Pockets Edition README banner linking to dedicated POCKETS_README.md while preserving upstream README
 - Replace outdated upstream setup instructions in README.md with concise Pockets Edition overview linking to POCKETS_README.md
+- Allow local WebAssembly compilation ('wasm-unsafe-eval') in CSP so @chainsafe/ssz loads cleanly
+- Bundle ethstaker/deposit-backend in Containerfile and auto-supervise it on loopback when MAINNET_BEACON_URL or HOODI_BEACON_URL is set

@@ -1,9 +1,9 @@
 > [!NOTE]
-> **Pockets Edition (`pockets`)** — This fork packages **Staker Console** for [Pockets](https://github.com/runpockets/pockets) to run **fully locally with zero third-party providers** (Reown/WalletConnect Cloud removed, local EIP-6963 browser wallets + Offline Wallet flow, same-origin `/rpc/*` proxy to your own execution client, server-side `/data` persistence & caching, and a strict `connect-src 'self'` CSP).
+> **Pockets Edition (`pockets`)** — This fork packages **Staker Console** for [Pockets](https://github.com/runpockets/pockets) to run **fully locally against your own Ethereum Beacon & Execution nodes with zero third-party providers** (Reown/WalletConnect Cloud removed, bundled `ethstaker/deposit-backend` on loopback, local EIP-6963 browser wallets + Offline Wallet flow, same-origin `/rpc/*` proxy, server-side `/data` persistence & caching, and a strict `connect-src 'self'` CSP).
 >
 > **Run in Pockets:** Use **New pocket → GitHub** (`thetoasteth/staker-console`), run `pockets add thetoasteth/staker-console`, or clone and run `pockets link .`.
 >
-> **Full details:** See [POCKETS_README.md](./POCKETS_README.md) (runtime variables, local-only privacy architecture, and Docker/testing guide).
+> **Full details:** See [POCKETS_README.md](./POCKETS_README.md) (runtime variables, bundled `deposit-backend`, local-only privacy architecture, and Docker/testing guide).
 
 ---
 
@@ -16,6 +16,7 @@ This is a local-only [Pockets](https://github.com/runpockets/pockets) fork of [e
 ## What's Different in Pockets Edition
 
 - **Zero third-party providers:** Removes Reown/WalletConnect Cloud, public RPC fallbacks, external font CDNs, and default third-party beacon backends.
+- **Bundled `deposit-backend`:** Compiles and ships [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) inside the container—just set your Beacon Node REST API URL (`MAINNET_BEACON_URL` / `HOODI_BEACON_URL`) and it runs automatically on `127.0.0.1` (or override with `VITE_*_API_URL` if you already run it externally).
 - **Local wallets only:** Uses EIP-6963 browser wallet discovery (Rabby, MetaMask, Frame, etc.) alongside the built-in **Offline Wallet** signing flow.
 - **Same-origin execution RPC proxy:** Routes simulations, fee reads, and offline broadcasts through `/rpc/mainnet` and `/rpc/hoodi` to your own execution client with a strict JSON-RPC method allowlist.
 - **Strict local-only CSP & `/data` storage:** Enforces `connect-src 'self'` and persists offline wallet preferences and short-TTL beacon API cache under `DATA_DIR` (`/data`).
@@ -24,7 +25,7 @@ This is a local-only [Pockets](https://github.com/runpockets/pockets) fork of [e
 
 1. Install [Pockets](https://github.com/runpockets/pockets).
 2. Add this Pocket via **New pocket → GitHub** (`thetoasteth/staker-console`), `pockets add thetoasteth/staker-console`, or `pockets link .` from a local clone.
-3. Configure your self-hosted [deposit-backend](https://github.com/ethstaker/deposit-backend) URL and local execution RPC URL under **Runtime variables**, then click **Build & start**.
+3. Configure your local Beacon Node REST API URL (`MAINNET_BEACON_URL` / `HOODI_BEACON_URL`) and Execution RPC URL (`MAINNET_RPC_URL` / `HOODI_RPC_URL`) under **Runtime variables**, then click **Build & start**.
 
 See **[POCKETS_README.md](./POCKETS_README.md)** for the full runtime variable reference, privacy architecture, local development, testing, and Docker instructions.
 
@@ -34,4 +35,4 @@ For original upstream documentation, Reown AppKit setup, and contributing guidel
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0** (GPL-3.0). See [LICENSE](./LICENSE) or https://www.gnu.org/licenses/gpl-3.0.en.html for details.
+Staker Console is licensed under the **GNU General Public License v3.0** (GPL-3.0); see [LICENSE](./LICENSE) or https://www.gnu.org/licenses/gpl-3.0.en.html. The bundled [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) binary is licensed under AGPL-3.0.

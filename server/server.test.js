@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
+import { parseBeaconUrls } from "./depositBackend.js";
 import {
   buildUpstreamApiUrl,
   matchAllowedApiRoute,
@@ -18,6 +20,18 @@ const VALID_PUBKEY = `0x${"ab".repeat(48)}`;
 
 const activeServers = [];
 const tempDirs = [];
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 async function createTempFixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "staker-console-test-"));
@@ -70,6 +84,31 @@ describe("URL helpers, runtime settings, and JSON-RPC validation", () => {
     assert.equal(settings.mainnetApiUrl, "");
     assert.equal(settings.hoodiRpcUrl, "");
     assert.equal(settings.mainnetRpcUrl, "");
+  });
+
+  it("parses Beacon URLs and prefers explicit API URL overrides over bundled deposit-backend", () => {
+    assert.deepEqual(
+      parseBeaconUrls(
+        "http://127.0.0.1:5052, https://beacon.local:5052 file:///etc/passwd not-a-url http://127.0.0.1:5052",
+      ),
+      ["http://127.0.0.1:5052/", "https://beacon.local:5052/"],
+    );
+
+    const bundled = resolveRuntimeSettings({
+      MAINNET_BEACON_URL: "http://127.0.0.1:5052",
+      MAINNET_DEPOSIT_BACKEND_PORT: "19081",
+    });
+    assert.equal(bundled.useBundledMainnet, true);
+    assert.equal(bundled.mainnetEnabled, true);
+    assert.equal(bundled.mainnetApiUrl, "http://127.0.0.1:19081/api");
+
+    const overridden = resolveRuntimeSettings({
+      MAINNET_BEACON_URL: "http://127.0.0.1:5052",
+      VITE_MAINNET_API_URL: "http://127.0.0.1:9000/api",
+    });
+    assert.equal(overridden.useBundledMainnet, false);
+    assert.equal(overridden.mainnetEnabled, true);
+    assert.equal(overridden.mainnetApiUrl, "http://127.0.0.1:9000/api");
   });
 
   it("respects self-hosted Mainnet API and local RPC configuration", () => {
@@ -162,6 +201,7 @@ describe("Pocket HTTP server", () => {
     const csp = res.headers.get("content-security-policy") || "";
     assert.match(csp, /connect-src 'self'/);
     assert.match(csp, /frame-src 'none'/);
+    assert.match(csp, /'wasm-unsafe-eval'/);
     assert.doesNotMatch(csp, /reown|walletconnect|googleapis/);
 
     const body = await res.json();
@@ -472,5 +512,85 @@ describe("Pocket HTTP server", () => {
     assert.equal(staleRes.status, 200);
     assert.equal(staleRes.headers.get("x-cache"), "STALE");
     assert.deepEqual(await staleRes.json(), [{ validator: "cached-stale" }]);
+  });
+
+  it("spawns and proxies to bundled deposit-backend when MAINNET_BEACON_URL is set", async () => {
+    const { root, dataDir, distDir } = await createTempFixture();
+    const backendPort = await getFreePort();
+    const mockBin = path.join(root, "mock-deposit-backend.mjs");
+
+    await writeFile(
+      mockBin,
+      [
+        `#!${process.execPath}`,
+        'import http from "node:http";',
+        "const args = process.argv.slice(2);",
+        'let host = "127.0.0.1";',
+        "let port = 8080;",
+        "const beaconUrls = [];",
+        "for (let i = 0; i < args.length; i += 1) {",
+        '  if (args[i] === "-host") host = args[++i];',
+        '  else if (args[i] === "-port") port = Number(args[++i]);',
+        '  else if (args[i] === "-beacon-url") beaconUrls.push(args[++i]);',
+        "}",
+        "const server = http.createServer((req, res) => {",
+        '  if (req.url === "/api/v1/head") {',
+        '    res.writeHead(200, { "Content-Type": "application/json" });',
+        '    res.end(JSON.stringify({ slot: "999999", beaconUrls }));',
+        "    return;",
+        "  }",
+        "  res.writeHead(404);",
+        "  res.end();",
+        "});",
+        "server.listen(port, host);",
+        'process.on("SIGTERM", () => server.close(() => process.exit(0)));',
+      ].join("\n"),
+      "utf8",
+    );
+    await chmod(mockBin, 0o755);
+
+    const started = await bootTestServer({
+      dataDir,
+      distDir,
+      env: {
+        MAINNET_BEACON_URL: "http://127.0.0.1:5052,http://127.0.0.1:5053",
+        MAINNET_DEPOSIT_BACKEND_PORT: String(backendPort),
+        DEPOSIT_BACKEND_BIN: mockBin,
+        // Verify loopback bundled backend bypasses POCKETS_HTTPS_GATEWAY
+        POCKETS_HTTPS_GATEWAY: "http://127.0.0.1:9999",
+      },
+    });
+
+    const healthRes = await fetch(`http://127.0.0.1:${started.port}/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.configured, true);
+    assert.equal(health.networks.mainnet, true);
+    assert.equal(health.bundledBackends.mainnet, "running");
+
+    const cfgRes = await fetch(
+      `http://127.0.0.1:${started.port}/runtime-config.js`,
+    );
+    const cfgScript = await cfgRes.text();
+    assert.match(cfgScript, /"mainnetEnabled":true/);
+    assert.doesNotMatch(cfgScript, /5052|5053/);
+
+    // Wait briefly for the spawned mock binary to bind its port
+    let headRes;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      headRes = await fetch(
+        `http://127.0.0.1:${started.port}/api/mainnet/v1/head`,
+      );
+      if (headRes.status === 200) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(headRes.status, 200);
+    assert.deepEqual(await headRes.json(), {
+      slot: "999999",
+      beaconUrls: ["http://127.0.0.1:5052/", "http://127.0.0.1:5053/"],
+    });
+
+    await started.depositBackendManager.stop();
+    assert.equal(started.depositBackendManager.getStatus().mainnet, "stopped");
   });
 });

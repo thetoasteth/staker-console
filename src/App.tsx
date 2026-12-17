@@ -106,25 +106,30 @@ function ConfigurationNotice() {
         </Typography>
 
         <Typography className="mb-4 text-gray-300">
-          Staker Console runs fully locally with no third-party providers. Set
-          your self-hosted deposit-backend and local execution RPC URLs under{" "}
+          Staker Console runs fully locally with no third-party providers. Point
+          it at your own Ethereum Beacon and Execution nodes under{" "}
           <strong>Runtime variables</strong> in Pockets (or your environment),
           then restart the app:
         </Typography>
 
         <Box component="ul" className="mb-6 list-disc space-y-2 pl-6 text-sm">
           <li>
-            <code>VITE_MAINNET_API_URL</code> and/or{" "}
-            <code>VITE_HOODI_API_URL</code> — Base URL for your self-hosted{" "}
-            <code>deposit-backend</code> service (required for at least one
-            network).
+            <code>MAINNET_BEACON_URL</code> and/or{" "}
+            <code>HOODI_BEACON_URL</code> — Local Beacon Node REST API URL (e.g.{" "}
+            <code>http://host.docker.internal:5052</code>). Automatically starts
+            the bundled <code>deposit-backend</code> on loopback.
           </li>
           <li>
             <code>MAINNET_RPC_URL</code> and/or <code>HOODI_RPC_URL</code> —
-            Local execution client JSON-RPC URL (e.g.{" "}
+            Local Execution Client JSON-RPC URL (e.g.{" "}
             <code>http://host.docker.internal:8545</code>) used for simulations,
             queue fees, and offline signing. Optional when using a browser
             wallet that provides its own RPC.
+          </li>
+          <li>
+            <code>VITE_MAINNET_API_URL</code> / <code>VITE_HOODI_API_URL</code>{" "}
+            — Optional override if you already run an external{" "}
+            <code>deposit-backend</code> service.
           </li>
         </Box>
 
