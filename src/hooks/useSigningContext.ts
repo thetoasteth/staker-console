@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { useChainId, useConnection } from "wagmi";
 
 import { config, hasLocalRpc } from "@/config/wagmi";
+import { sessionActive, verifySession } from "@/session";
 
 export const useSigningContext = (enabled = true) => {
   const { address, connector } = useConnection();
@@ -31,10 +32,12 @@ export const useSigningContext = (enabled = true) => {
       client?.getChainId(),
       connector.getChainId(),
       connector.getAccounts(),
+      verifySession(),
     ]);
     const active = getConnection(config);
     if (
       !mountedRef.current ||
+      !sessionActive() ||
       active.connector?.uid !== connector.uid ||
       active.chainId !== chainId ||
       walletChain !== chainId ||

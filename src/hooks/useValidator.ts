@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useChainId } from "wagmi";
 
 import { getApiBaseURL } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import {
   Validator,
   ValidatorResponse,
@@ -18,7 +19,7 @@ const apiFetch = async (
     const endpoint = `/v1/validator/${pubkey}`;
     const url = `${baseUrl}${endpoint}`;
 
-    const response = await fetch(url.toString());
+    const response = await sessionFetch(url.toString());
 
     if (response.status === 404 && (await response.text()) === "") {
       return null;

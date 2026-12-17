@@ -25,18 +25,24 @@ Install [Pockets](https://github.com/runpockets/pockets), then add this Pocket u
 
 For both new installations and upgrades, set **Runtime variables** before clicking **Build & start**. Set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the node endpoints for each network. Recheck saved endpoint values after the upgrade, as they are now secret variables.
 
-Sign in with that password on the lock screen (no username required). Only the minimal `/health` check is public. Missing or short passwords leave the application unavailable. Sessions use an `HttpOnly; SameSite=Lax` cookie with a Lock button in the header to sign out. Keep the published port on loopback and use HTTPS for any network access. A reverse proxy must preserve the original Host and Cookie headers (and set `X-Forwarded-Proto: https`).
+Enter the password on the lock screen. No username is required. Missing or short passwords leave the application unavailable. The login page and the minimal `/health` check are public.
+
+Sessions last up to 12 hours. The browser needs JavaScript, cookies and local storage. The server requires both an HttpOnly cookie and a separate key stored for this exact browser origin, including its port. The cookie alone can load the static app shell. Wallet data, runtime settings and RPC requests require both credentials. You will need to sign in again after this upgrade or a server restart.
+
+**Lock console** clears the local key and hides the console across tabs on the same origin. If logout fails, the console stays locked locally and offers **Retry logout**. Other browsers and profiles have separate sessions. Check any outstanding wallet prompts separately.
+
+Keep the published port on loopback. Use a dedicated hostname and HTTPS for network access. A reverse proxy must preserve the original `Host`, `Cookie` and `X-Console-Key` headers, set `X-Forwarded-Proto: https`, and exclude credentials from logs.
 
 ---
 
 ## Runtime & Configuration
 
 - **Single non-root container (`Containerfile`):** Multi-stage build compiling [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) (pinned commit `046292822e75b5d74bdbfd873924ee769275c1a0`, Go static binary) and the Vite/React frontend, served by a dependency-free Node server (`server/index.js`) on `0.0.0.0:8080` with `GET /health`.
-- **Tracked companion source (`sources.deposit-backend`):** Declared in `pocket.yaml` (`ethstaker/deposit-backend`, branch `master`, pinned commit passed via `--build-arg DEPOSIT_BACKEND_COMMIT`) so Pockets monitors upstream `deposit-backend` updates alongside this repository.
+- The `DEPOSIT_BACKEND_COMMIT` build argument pins the backend in both build files. Pockets CLI 0.6.1 rejects the `sources` field, so CI compares this pin with upstream `master` and reports changes for review. Update both pins together after review.
 - **Automatic bundled `deposit-backend`:** When `MAINNET_BEACON_URL` and/or `HOODI_BEACON_URL` is set (and no external `VITE_*_API_URL` override is configured for that network), `server/index.js` automatically starts `deposit-backend` on loopback (`127.0.0.1:18081` for Mainnet, `127.0.0.1:18082` for Hoodi), restarts it with backoff on unexpected exit, and stops it cleanly on container shutdown.
 - **Persistent storage (`/data`):** Stores the offline wallet address preference (`state.json`) and a short-TTL read-through cache (`cache/`) for deposit-backend responses under `DATA_DIR` (default `/data`).
 - **Self-contained:** Zero outbound `previewApis` declared and no third-party endpoints enabled by default.
-- The server reads secrets at runtime. Only enabled network flags, RPC availability and public app URLs reach the browser through `/runtime-config.js`. Keep credentials out of app URLs. The server ignores app URLs containing user information, queries or fragments.
+- The server reads secrets at runtime. Only enabled network flags, RPC availability and public app URLs reach the browser through the authenticated `/auth/session` response. Keep credentials out of app URLs. The server ignores app URLs containing user information, queries or fragments.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |

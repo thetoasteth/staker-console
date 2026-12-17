@@ -1,7 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const MIN_PASSWORD_LENGTH = 8;
-export const SESSION_COOKIE_NAME = "staker_session";
+// Cookie names separate console installations. The independent origin key
+// protects privileged requests because browsers send cookies across ports.
+function cookieName(req) {
+  return (
+    "staker_session_" + sha256Hex((req.headers.host || "localhost").toLowerCase()).slice(0, 16)
+  );
+}
 export const MAX_LOGIN_BODY_BYTES = 1024;
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -32,12 +38,7 @@ function escapeHtml(value) {
 export function sanitizeNextPath(raw) {
   if (typeof raw !== "string") return "/";
   const trimmed = raw.trim();
-  if (
-    !trimmed.startsWith("/") ||
-    trimmed.startsWith("//") ||
-    trimmed.startsWith("/\\") ||
-    /[\r\n\0]/.test(trimmed)
-  ) {
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\x00-\x1f\x7f\\]/.test(trimmed)) {
     return "/";
   }
   if (
@@ -77,15 +78,15 @@ function isHttpsRequest(req) {
   return forwarded === "https";
 }
 
-function formatSessionCookie(value, { maxAgeSeconds, secure }) {
+function formatSessionCookie(req, value, maxAgeSeconds) {
   const parts = [
-    `${SESSION_COOKIE_NAME}=${value}`,
+    `${cookieName(req)}=${value}`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
     `Max-Age=${maxAgeSeconds}`,
   ];
-  if (secure) parts.push("Secure");
+  if (isHttpsRequest(req)) parts.push("Secure");
   return parts.join("; ");
 }
 
@@ -250,7 +251,7 @@ export function createSessionAuth(password) {
   }
 
   function pruneExpiredSessions(now) {
-    for (const [hash, expiresAt] of sessions.entries()) {
+    for (const [hash, { expiresAt }] of sessions.entries()) {
       if (expiresAt <= now) {
         sessions.delete(hash);
       }
@@ -260,9 +261,7 @@ export function createSessionAuth(password) {
   function isRateLimited(req) {
     const now = Date.now();
     const key = clientKey(req);
-    const recent = (failures.get(key) || []).filter(
-      (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
-    );
+    const recent = (failures.get(key) || []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
     if (recent.length === 0) {
       failures.delete(key);
       return false;
@@ -274,9 +273,7 @@ export function createSessionAuth(password) {
   function recordFailure(req) {
     const now = Date.now();
     const key = clientKey(req);
-    const recent = (failures.get(key) || []).filter(
-      (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
-    );
+    const recent = (failures.get(key) || []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
     recent.push(now);
     if (!failures.has(key) && failures.size >= MAX_TRACKED_CLIENTS) {
       const oldestKey = failures.keys().next().value;
@@ -294,9 +291,12 @@ export function createSessionAuth(password) {
     return timingSafeEqual(expectedDigest, sha256(candidate));
   }
 
-  function createSessionCookie(req) {
+  function createSession(req) {
     const now = Date.now();
     pruneExpiredSessions(now);
+    // Rotate the browser's old session on successful reauthentication.
+    const previous = lookupCookie(req);
+    if (previous) sessions.delete(previous.hash);
     while (sessions.size >= MAX_SESSIONS) {
       const oldest = sessions.keys().next().value;
       if (oldest === undefined) break;
@@ -304,41 +304,37 @@ export function createSessionAuth(password) {
     }
 
     const token = randomBytes(32).toString("base64url");
-    sessions.set(sha256Hex(token), now + SESSION_TTL_MS);
-    return formatSessionCookie(token, {
-      maxAgeSeconds: SESSION_MAX_AGE_SECONDS,
-      secure: isHttpsRequest(req),
+    const key = randomBytes(32).toString("base64url");
+    sessions.set(sha256Hex(token), {
+      keyDigest: sha256(key),
+      expiresAt: now + SESSION_TTL_MS,
     });
+    return { cookie: formatSessionCookie(req, token, SESSION_MAX_AGE_SECONDS), key };
+  }
+
+  function lookupCookie(req) {
+    const token = parseCookieHeader(req.headers.cookie)[cookieName(req)];
+    if (!token || token.length !== 43) return;
+    const hash = sha256Hex(token);
+    const session = sessions.get(hash);
+    if (!session) return;
+    if (session.expiresAt <= Date.now()) {
+      sessions.delete(hash);
+      return;
+    }
+    return { ...session, hash };
   }
 
   function verifyRequest(req) {
-    const cookies = parseCookieHeader(req?.headers?.cookie);
-    const token = cookies[SESSION_COOKIE_NAME];
-    if (!token || token.length < 32 || token.length > 128) {
-      return false;
-    }
-    const tokenHash = sha256Hex(token);
-    const expiresAt = sessions.get(tokenHash);
-    if (expiresAt === undefined) {
-      return false;
-    }
-    if (expiresAt <= Date.now()) {
-      sessions.delete(tokenHash);
-      return false;
-    }
-    return true;
+    const session = lookupCookie(req);
+    const key = req.headers["x-console-key"];
+    if (!session || typeof key !== "string" || key.length !== 43) return;
+    if (timingSafeEqual(session.keyDigest, sha256(key))) return session;
   }
 
-  function destroySessionCookie(req) {
-    const cookies = parseCookieHeader(req?.headers?.cookie);
-    const token = cookies[SESSION_COOKIE_NAME];
-    if (token) {
-      sessions.delete(sha256Hex(token));
-    }
-    return formatSessionCookie("", {
-      maxAgeSeconds: 0,
-      secure: isHttpsRequest(req),
-    });
+  function destroySessionCookie(req, session) {
+    sessions.delete(session.hash);
+    return formatSessionCookie(req, "", 0);
   }
 
   return {
@@ -346,8 +342,19 @@ export function createSessionAuth(password) {
     recordFailure,
     clearFailures,
     verifyPassword,
-    createSessionCookie,
+    createSession,
+    hasShellCookie: (req) => !!lookupCookie(req),
     verifyRequest,
     destroySessionCookie,
   };
+}
+
+// A successful password POST is the only time the browser receives this key.
+// Keep it out of redirect URLs, logs and cookies.
+export function renderLoginSuccess(key, next) {
+  return `<!doctype html><html lang="en"><head>
+    <meta charset="utf-8"><title>Unlocking Staker Console</title></head>
+    <body data-key="${escapeHtml(key)}" data-next="${escapeHtml(sanitizeNextPath(next))}">
+    <p>Unlocking the console… Enable JavaScript and browser storage to continue.</p>
+    <script src="/auth/complete.js"></script></body></html>`;
 }

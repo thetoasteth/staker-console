@@ -12,6 +12,12 @@ import { useSigningContext } from "./useSigningContext";
 import { useTransactions } from "./useTransactions";
 import { useWithdraw } from "./useWithdraw";
 
+vi.mock("@/session", () => ({
+  sessionFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+  sessionActive: () => mocks.sessionActive(),
+  verifySession: async () => ({}),
+}));
+
 const mocks = vi.hoisted(() => {
   const account = "0x" + "11".repeat(20);
   const connector = {
@@ -23,6 +29,7 @@ const mocks = vi.hoisted(() => {
   return {
     connection: { address: account, connector, chainId: 1 },
     active: vi.fn(),
+    sessionActive: vi.fn(),
     rpcChain: vi.fn(),
     receipt: vi.fn(),
     localRpc: vi.fn(),
@@ -81,6 +88,7 @@ beforeEach(() => {
   ]);
   mocks.rpcChain.mockResolvedValue(1);
   mocks.active.mockReturnValue(mocks.connection);
+  mocks.sessionActive.mockReturnValue(true);
   mocks.localRpc.mockReturnValue(true);
 });
 
@@ -109,6 +117,13 @@ describe("wallet identity at dispatch", () => {
     mocks.unmount();
     await expect(pending).rejects.toThrow(/changed/);
   });
+  it("blocks signing when another tab locks during preflight", async () => {
+    const guard = useSigningContext();
+    const pending = guard();
+    mocks.sessionActive.mockReturnValue(false);
+    await expect(pending).rejects.toThrow();
+  });
+
   it("never tries the browser provider for offline signing without a local RPC", async () => {
     mocks.connection.connector.id = "offline";
     mocks.localRpc.mockReturnValue(false);

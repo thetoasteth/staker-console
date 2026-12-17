@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useChainId } from "wagmi";
 
 import { getApiBaseURL } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import { BuilderResponse, parseBuilderResponse } from "@/types/builder";
 
 export const fetchBuilder = async (
@@ -9,7 +10,7 @@ export const fetchBuilder = async (
   chainId: number,
 ): Promise<BuilderResponse | null> => {
   try {
-    const response = await fetch(
+    const response = await sessionFetch(
       `${getApiBaseURL(chainId)}/v1/builder/${pubkey}?fresh=1`,
       { cache: "no-store", redirect: "error" },
     );

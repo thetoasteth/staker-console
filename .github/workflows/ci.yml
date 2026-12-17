@@ -28,7 +28,13 @@ jobs:
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
           git init "$RUNNER_TEMP/backend"
           cd "$RUNNER_TEMP/backend"
-          git fetch --depth 1 https://github.com/ethstaker/deposit-backend.git "$revision"
+          backend=https://github.com/ethstaker/deposit-backend.git
+          if ! upstream=$(git ls-remote --exit-code "$backend" refs/heads/master | cut -f1); then
+            echo "::warning::Could not check the upstream deposit-backend revision."
+          elif [[ "$upstream" != "$revision" ]]; then
+            echo "::warning file=Containerfile::deposit-backend master differs from the pinned revision. Review $upstream before updating both build files."
+          fi
+          git fetch --depth 1 "$backend" "$revision"
           git checkout --detach FETCH_HEAD
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" ./...

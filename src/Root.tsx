@@ -20,4 +20,6 @@ function render(App: ComponentType) {
   );
 }
 
+export const unmount = () => root.unmount();
+
 export default render;

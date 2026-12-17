@@ -61,7 +61,7 @@ export default defineConfig(() => {
       // Use the Pocket server for authentication, request validation and
       // provider access in development too. Never proxy directly to a node.
       proxy: {
-        '^/(api/|rpc/|auth/|login$|runtime-config[.]js$)': { target: 'http://127.0.0.1:8080', changeOrigin: false },
+        '^/(api/|rpc/|auth/|login(?:[?]|$)|runtime-config[.]js(?:[?]|$))': { target: 'http://127.0.0.1:8080', changeOrigin: false },
       },
     },
     test: {

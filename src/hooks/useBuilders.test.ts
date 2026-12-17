@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchBuilder } from "./useBuilderLookup";
 import { fetchBuilders } from "./useBuilders";
 
+vi.mock("@/session", () => ({
+  sessionFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+}));
+
 const address = "0x" + "11".repeat(20);
 const pubkey = "0x" + "ab".repeat(48);
 

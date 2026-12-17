@@ -1,12 +1,14 @@
 import { isAddress } from "viem";
 
+import { sessionFetch } from "@/session";
+
 const SESSION_STORAGE_KEY = "offline-address";
 
 export const loadOfflineAddress = async (): Promise<
   `0x${string}` | undefined
 > => {
   try {
-    const response = await fetch("/api/state", {
+    const response = await sessionFetch("/api/state", {
       method: "GET",
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -48,7 +50,7 @@ export const saveOfflineAddress = async (
   }
 
   try {
-    await fetch("/api/state", {
+    await sessionFetch("/api/state", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ offlineAddress: address }),

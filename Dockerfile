@@ -40,7 +40,7 @@ RUN apk add --no-cache ca-certificates
 COPY --from=deposit-backend-builder /out/deposit-backend /usr/local/bin/deposit-backend
 COPY --from=builder /app/dist ./dist
 COPY package.json ./
-COPY server/index.js server/auth.js server/cache.js server/state.js server/depositBackend.js ./server/
+COPY server/index.js server/auth.js server/complete.js server/cache.js server/state.js server/depositBackend.js ./server/
 
 RUN mkdir -p /data && chown node:node /data
 

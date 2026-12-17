@@ -9,6 +9,7 @@ import {
   http,
 } from "viem";
 
+import { sessionFetch } from "@/session";
 import { OfflineTransactionDetails } from "@/types";
 import { getCurrentUnsignedTxToken, resolveUnsignedTx } from "@/utils/offline";
 
@@ -173,7 +174,7 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
         }
         const publicClient = createPublicClient({
           chain,
-          transport: http(rpcUrl),
+          transport: http(rpcUrl, { fetchFn: sessionFetch }),
         });
         return getProvider(publicClient);
       },

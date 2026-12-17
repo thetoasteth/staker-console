@@ -11,3 +11,5 @@
 - Lower the console password minimum to 8 characters
 - Declare ethstaker/deposit-backend under sources in pocket.yaml for Pockets upstream tracking and buildArg injection
 - Replace HTTP Basic Auth popup with a password-only login screen, HttpOnly session cookies, brute-force throttling, and header Lock button
+- Isolate sessions by origin, lock all console tabs and restore Pockets compatibility
+- Sync upstream fork-version builder detection and wallet connection initialization fixes

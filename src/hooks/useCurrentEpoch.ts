@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useChainId } from "wagmi";
 
 import { getApiBaseURL, getSlotsPerEpoch } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import { HeadResponse } from "@/types";
 
 const fetchHead = async (apiBaseUrl: string): Promise<HeadResponse> => {
-  const response = await fetch(`${apiBaseUrl}/v1/head`);
+  const response = await sessionFetch(`${apiBaseUrl}/v1/head`);
   if (!response.ok) {
     throw new Error("Failed to fetch head");
   }

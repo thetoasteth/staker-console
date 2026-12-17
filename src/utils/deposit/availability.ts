@@ -1,4 +1,5 @@
 import { getApiBaseURL } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import { type DepositData } from "@/types";
 import { parseValidatorsResponse } from "@/types/validator";
 import { isValidPubkey } from "@/utils/hex";
@@ -35,7 +36,7 @@ export async function verifyNewValidators(
   // Pending deposits may only appear in the withdrawal address index. The
   // connected account may be a different address from every withdrawal address.
   for (const address of addresses) {
-    const response = await fetch(
+    const response = await sessionFetch(
       `${base}/validators/${address}?fresh=1`,
       options,
     );
@@ -63,7 +64,7 @@ export async function verifyNewValidators(
   for (let i = 0; i < keys.length; i += 4) {
     await Promise.all(
       keys.slice(i, i + 4).map(async (key) => {
-        const response = await fetch(
+        const response = await sessionFetch(
           `${base}/validator/${key}?fresh=1`,
           options,
         );

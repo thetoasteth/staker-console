@@ -3,7 +3,7 @@ kind: Pocket
 metadata:
   id: staker-console
   name: "Staker Console"
-  version: "0.1.0"
+  version: "0.1.1"
   description: Manage Ethereum validators locally against your own Beacon & Execution nodes with zero third-party providers.
 runtime:
   image: localhost/pockets-staker-console:local
@@ -14,12 +14,6 @@ web:
 storage:
   name: data
   path: /data
-sources:
-  deposit-backend:
-    repo: ethstaker/deposit-backend
-    branch: master
-    commit: 046292822e75b5d74bdbfd873924ee769275c1a0
-    buildArg: DEPOSIT_BACKEND_COMMIT
 runtimeVariables:
   - name: CONSOLE_PASSWORD
     kind: secret

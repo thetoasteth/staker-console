@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useConnection, useChainId } from "wagmi";
 
 import { getApiBaseURL } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import {
   Builder,
   BuildersData,
@@ -21,7 +22,7 @@ export const fetchBuilders = async (
     const endpoint = `/v1/builders/${address}`;
     const url = `${baseUrl}${endpoint}`;
 
-    const response = await fetch(url.toString());
+    const response = await sessionFetch(url.toString());
 
     if (response.status === 200) {
       return parseBuildersResponse(await response.json());

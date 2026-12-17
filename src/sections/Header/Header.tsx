@@ -24,6 +24,7 @@ import { Network } from "@/config/networks";
 import { runtimeConfig } from "@/config/runtimeConfig";
 import { networks } from "@/config/wagmi";
 import { useConnectedBalance } from "@/hooks/useConnectedBalance";
+import { lockConsole } from "@/session";
 
 const shortenAddress = (addr: string): string =>
   `${addr.slice(0, 6)}…${addr.slice(-4)}`;
@@ -94,18 +95,6 @@ const Header: React.FC = () => {
   const handleDisconnect = () => {
     setAccountMenuAnchor(null);
     disconnect();
-  };
-
-  const handleLockConsole = async () => {
-    try {
-      await fetch("/auth/logout", {
-        method: "POST",
-        headers: { Accept: "application/json" },
-      });
-    } catch {
-      // Redirect to login even if logout request fails
-    }
-    window.location.href = "/login";
   };
 
   const formattedBalance = balanceLoading
@@ -215,7 +204,7 @@ const Header: React.FC = () => {
             size="small"
             color="inherit"
             aria-label="Lock console"
-            onClick={handleLockConsole}
+            onClick={lockConsole}
           >
             <LockOutlined fontSize="small" />
           </IconButton>

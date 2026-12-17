@@ -31,30 +31,27 @@ const VALID_ADDRESS = "0xd8da6bf26964af9d7eed9e03e53415d37aa9604a";
 const VALID_PUBKEY = `0x${"ab".repeat(48)}`;
 
 const testPassword = "test-server-only-password";
-const sessionCookies = new Map();
+const sessions = new Map();
 
-async function loginForCookie(port, password = testPassword) {
+async function login(port, password = testPassword) {
   const res = await fetch(`http://127.0.0.1:${port}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ password }),
   });
-  if (res.status !== 200) return "";
-  const setCookie = res.headers.get("set-cookie") || "";
-  return setCookie.split(";")[0];
+  if (res.status !== 200) return;
+  return {
+    cookie: res.headers.get("set-cookie").split(";")[0],
+    "X-Console-Key": (await res.json()).key,
+  };
 }
 
 async function authenticatedFetch(url, options = {}) {
-  const parsed = new URL(url);
-  const port = Number(parsed.port);
-  let cookie = sessionCookies.get(port);
-  if (!cookie) {
-    cookie = await loginForCookie(port);
-    if (cookie) sessionCookies.set(port, cookie);
-  }
+  const port = Number(new URL(url).port);
+  if (!sessions.has(port)) sessions.set(port, await login(port));
   return fetch(url, {
     ...options,
-    headers: { ...(cookie ? { cookie } : {}), ...options.headers },
+    headers: { ...sessions.get(port), ...options.headers },
   });
 }
 
@@ -104,7 +101,7 @@ async function bootTestServer(options = {}) {
 }
 
 afterEach(async () => {
-  sessionCookies.clear();
+  sessions.clear();
   while (activeServers.length > 0) {
     const srv = activeServers.pop();
     await new Promise((resolve) => srv.close(resolve));
@@ -787,16 +784,43 @@ describe("Security regressions", () => {
       body: `password=${encodeURIComponent(testPassword)}&next=${encodeURIComponent("//evil.example/phish")}`,
       redirect: "manual",
     });
-    assert.equal(formLogin.status, 303);
-    assert.equal(formLogin.headers.get("location"), "/");
+    assert.equal(formLogin.status, 200);
+    assert.equal(formLogin.headers.get("cache-control"), "no-store");
+    const html = await formLogin.text();
+    assert.match(html, /data-next="\/"/);
+    const key = html.match(/data-key="([\w-]{43})"/)[1];
+    const script = await fetch(url + "/auth/complete.js");
+    assert.equal(script.status, 200);
+    const scriptBody = await script.text();
+    const storage = new Map();
+    const { runInNewContext } = await import("node:vm");
+    let destination;
+    runInNewContext(scriptBody, {
+      document: {
+        body: { dataset: { key, next: "/dashboard" }, removeAttribute() {} },
+      },
+      localStorage: { setItem: (name, value) => storage.set(name, value) },
+      location: {
+        origin: url,
+        replace: (target) => {
+          destination = target;
+        },
+      },
+      URL,
+    });
+    assert.equal(storage.get("staker.sessionKey"), key);
+    assert.equal(destination, url + "/dashboard");
     const setCookie = formLogin.headers.get("set-cookie") || "";
-    assert.match(setCookie, /staker_session=/);
+    assert.match(setCookie, /staker_session_[0-9a-f]{16}=/);
     assert.match(setCookie, /HttpOnly/);
     assert.match(setCookie, /SameSite=Lax/);
 
-    const cookiePair = setCookie.split(";")[0];
+    const credentials = {
+      cookie: setCookie.split(";")[0],
+      "X-Console-Key": key,
+    };
     const res = await fetch(url + "/runtime-config.js", {
-      headers: { cookie: cookiePair },
+      headers: credentials,
     });
     assert.equal(res.status, 200);
     assert.ok(!(await res.text()).includes(testPassword));
@@ -804,14 +828,87 @@ describe("Security regressions", () => {
     // Logout immediately invalidates the session cookie
     const logoutRes = await fetch(url + "/auth/logout", {
       method: "POST",
-      headers: { cookie: cookiePair, accept: "application/json" },
+      headers: { ...credentials, accept: "application/json" },
     });
     assert.equal(logoutRes.status, 200);
     assert.match(logoutRes.headers.get("set-cookie") || "", /Max-Age=0/);
     const afterLogout = await fetch(url + "/api/state", {
-      headers: { cookie: cookiePair },
+      headers: credentials,
     });
     assert.equal(afterLogout.status, 401);
+  });
+
+  it("requires the matching origin key for every privileged route, even with a valid cookie", async () => {
+    const { port } = await bootTestServer(await createTempFixture());
+    const base = `http://127.0.0.1:${port}`;
+    const valid = await login(port);
+    const other = await login(port);
+    const elsewhere = await bootTestServer(await createTempFixture());
+    const separate = await login(elsewhere.port);
+    assert.notEqual(valid.cookie.split("=")[0], separate.cookie.split("=")[0]);
+
+    for (const headers of [
+      { cookie: valid.cookie },
+      { "X-Console-Key": valid["X-Console-Key"] },
+      { ...other, cookie: valid.cookie },
+    ]) {
+      for (const [path, method] of [
+        ["/auth/session", "GET"],
+        ["/runtime-config.js", "GET"],
+        ["/api/state", "GET"],
+        ["/api/state", "PUT"],
+        ["/api/mainnet/v1/head", "GET"],
+        ["/rpc/mainnet", "POST"],
+        ["/auth/logout", "POST"],
+      ]) {
+        assert.equal(
+          (await fetch(base + path, { method, headers })).status,
+          401,
+          path,
+        );
+      }
+      assert.deepEqual(
+        await (await fetch(base + "/health", { headers })).json(),
+        { status: "ok" },
+      );
+    }
+    const session = await fetch(base + "/auth/session", { headers: valid });
+    assert.equal(session.status, 200);
+    assert.equal(session.headers.get("cache-control"), "no-store");
+    const { remainingMs, config } = await session.json();
+    assert.ok(remainingMs > 0 && remainingMs <= 12 * 60 * 60 * 1000);
+    assert.equal(config.mainnetEnabled, false);
+    assert.equal(
+      (
+        await fetch(base + "/login", {
+          headers: { cookie: valid.cookie },
+          redirect: "manual",
+        })
+      ).status,
+      200,
+    );
+  });
+
+  it("rotates the cookie and origin key on a new login from the same browser", async () => {
+    const { port } = await bootTestServer(await createTempFixture());
+    const base = `http://127.0.0.1:${port}`;
+    const previous = await login(port);
+    const response = await fetch(base + "/auth/login", {
+      method: "POST",
+      headers: {
+        cookie: previous.cookie,
+        "Content-Type": "application/json",
+        "X-Forwarded-Proto": "https",
+      },
+      body: JSON.stringify({ password: testPassword }),
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("set-cookie"), /; Secure/);
+    assert.notEqual((await response.json()).key, previous["X-Console-Key"]);
+    assert.equal(
+      (await fetch(base + "/auth/session", { headers: previous })).status,
+      401,
+    );
   });
 
   it("accepts exactly eight characters, rejects wrong passwords, and rate-limits brute force", async () => {
@@ -830,9 +927,9 @@ describe("Security regressions", () => {
     });
     assert.equal(badLogin.status, 401);
 
-    const cookie = await loginForCookie(port, password);
-    assert.ok(cookie.startsWith("staker_session="));
-    const res = await fetch(base + "/api/state", { headers: { cookie } });
+    const headers = await login(port, password);
+    assert.ok(headers.cookie.startsWith("staker_session_"));
+    const res = await fetch(base + "/api/state", { headers });
     assert.equal(res.status, 200);
 
     // Trigger rate limit after 10 failed login attempts

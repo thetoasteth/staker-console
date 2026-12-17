@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useChainId } from "wagmi";
 
 import { getApiBaseURL } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import { ForkResponse } from "@/types";
 
 const fetchFork = async (apiBaseUrl: string): Promise<ForkResponse> => {
-  const response = await fetch(`${apiBaseUrl}/v1/fork/head`);
+  const response = await sessionFetch(`${apiBaseUrl}/v1/fork/head`);
   if (!response.ok) {
     throw new Error("Failed to fetch fork");
   }

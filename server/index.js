@@ -9,6 +9,7 @@ import {
   MAX_LOGIN_BODY_BYTES,
   MIN_PASSWORD_LENGTH,
   renderLoginPage,
+  renderLoginSuccess,
   sanitizeNextPath,
 } from "./auth.js";
 import { createCache } from "./cache.js";
@@ -531,8 +532,8 @@ async function forwardJsonRpc(rpcUrl, rawBody, { fetchImpl }) {
   };
 }
 
-function serializeRuntimeConfigScript(settings) {
-  const publicConfig = {
+function publicConfig(settings) {
+  return {
     hoodiEnabled: settings.hoodiEnabled,
     mainnetEnabled: settings.mainnetEnabled,
     hoodiRpcEnabled: settings.hoodiRpcEnabled,
@@ -540,7 +541,10 @@ function serializeRuntimeConfigScript(settings) {
     hoodiAppUrl: settings.hoodiAppUrl,
     mainnetAppUrl: settings.mainnetAppUrl,
   };
-  const safeJson = JSON.stringify(publicConfig).replace(/</g, "\\u003c");
+}
+
+function serializeRuntimeConfigScript(settings) {
+  const safeJson = JSON.stringify(publicConfig(settings)).replace(/</g, "\\u003c");
   return `window.__STAKER_CONSOLE_CONFIG__ = Object.freeze(${safeJson});\n`;
 }
 
@@ -712,10 +716,6 @@ export function createAppServer(options = {}) {
           return;
         }
         const nextPath = sanitizeNextPath(parsedUrl.searchParams.get("next") || "/");
-        if (auth.verifyRequest(req)) {
-          sendRedirect(res, nextPath, {}, headOnly);
-          return;
-        }
         const html = renderLoginPage({
           error: parsedUrl.searchParams.get("error") || "",
           nextPath,
@@ -731,6 +731,14 @@ export function createAppServer(options = {}) {
         return;
       }
 
+      if (pathname === "/auth/complete.js" && (method === "GET" || headOnly)) {
+        await serveFile(res, path.join(__dirname, "complete.js"), {
+          cacheControl: "no-store",
+          headOnly,
+        });
+        return;
+      }
+
       if (pathname === "/auth/login") {
         if (method !== "POST") {
           sendJson(res, 405, { error: "Method not allowed" }, { Allow: "POST" }, headOnly);
@@ -742,17 +750,11 @@ export function createAppServer(options = {}) {
         }
         const { password, next, isJson } = await readLoginBody(req);
         const safeNext = sanitizeNextPath(next);
-        const nextQuery =
-          safeNext !== "/" ? `&next=${encodeURIComponent(safeNext)}` : "";
+        const nextQuery = safeNext !== "/" ? `&next=${encodeURIComponent(safeNext)}` : "";
 
         if (auth.isRateLimited(req)) {
           if (isJson) {
-            sendJson(
-              res,
-              429,
-              { error: "Too many failed attempts" },
-              { "Retry-After": "300" },
-            );
+            sendJson(res, 429, { error: "Too many failed attempts" }, { "Retry-After": "300" });
           } else {
             sendRedirect(res, `/login?error=rate_limited${nextQuery}`);
           }
@@ -770,11 +772,34 @@ export function createAppServer(options = {}) {
         }
 
         auth.clearFailures(req);
-        const cookie = auth.createSessionCookie(req);
+        const { cookie, key } = auth.createSession(req);
         if (isJson) {
-          sendJson(res, 200, { ok: true }, { "Set-Cookie": cookie });
+          sendJson(res, 200, { ok: true, key }, { "Set-Cookie": cookie });
         } else {
-          sendRedirect(res, safeNext, { "Set-Cookie": cookie });
+          sendText(res, 200, renderLoginSuccess(key, safeNext), "text/html; charset=utf-8", {
+            "Set-Cookie": cookie,
+            "Cache-Control": "no-store",
+          });
+        }
+        return;
+      }
+
+      const session = auth.verifyRequest(req);
+      if (pathname === "/auth/session") {
+        if (method !== "GET") {
+          sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET" }, headOnly);
+        } else if (!session) {
+          sendJson(
+            res,
+            401,
+            { error: "Authentication required" },
+            { "X-Console-Session": "expired" },
+          );
+        } else {
+          sendJson(res, 200, {
+            remainingMs: session.expiresAt - Date.now(),
+            config: publicConfig(settings),
+          });
         }
         return;
       }
@@ -788,7 +813,16 @@ export function createAppServer(options = {}) {
           sendJson(res, 403, { error: "Cross-origin logout rejected" });
           return;
         }
-        const cookie = auth.destroySessionCookie(req);
+        if (!session) {
+          sendJson(
+            res,
+            401,
+            { error: "Authentication required" },
+            { "X-Console-Session": "expired" },
+          );
+          return;
+        }
+        const cookie = auth.destroySessionCookie(req, session);
         const wantsJson =
           String(req.headers.accept || "").includes("application/json") ||
           String(req.headers["content-type"] || "")
@@ -807,7 +841,13 @@ export function createAppServer(options = {}) {
         return;
       }
 
-      if (!auth.verifyRequest(req)) {
+      // Browser navigations and static assets cannot supply a custom header.
+      // Only the data-free app shell may load with the cookie alone.
+      const shell =
+        (method === "GET" || headOnly) &&
+        !/^\/(api|rpc|auth)(\/|$)/.test(pathname) &&
+        pathname !== "/runtime-config.js";
+      if (!session && !(shell && auth.hasShellCookie(req))) {
         if (isBrowserHtmlNavigation(req, pathname)) {
           const target =
             pathname === "/"
@@ -816,7 +856,13 @@ export function createAppServer(options = {}) {
           sendRedirect(res, target, {}, headOnly);
           return;
         }
-        sendJson(res, 401, { error: "Authentication required" }, {}, headOnly);
+        sendJson(
+          res,
+          401,
+          { error: "Authentication required" },
+          { "X-Console-Session": "expired" },
+          headOnly,
+        );
         return;
       }
       if (pathname.startsWith("/api/") || pathname.startsWith("/rpc/")) {

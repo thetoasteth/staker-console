@@ -1,4 +1,4 @@
-import { Box, Paper, Typography } from "@mui/material";
+import { Box, Button, Paper, Typography } from "@mui/material";
 import CssBaseline from "@mui/material/CssBaseline";
 import { Fragment, useEffect, useState } from "react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
@@ -14,6 +14,7 @@ import Routes from "@/routes";
 import Footer from "@/sections/Footer";
 import Header from "@/sections/Header";
 import Sidebar from "@/sections/Sidebar";
+import { lockConsole } from "@/session";
 import { saveOfflineAddress } from "@/utils/offlineState";
 
 import { ScrollToTop } from "./components/ScrollToTop/ScrollToTop";
@@ -145,6 +146,7 @@ function ConfigurationNotice() {
           Once saved in Pockets under Runtime variables, restart the Pocket or
           reload this page.
         </Typography>
+        <Button onClick={lockConsole}>Lock console</Button>
       </Paper>
     </Box>
   );

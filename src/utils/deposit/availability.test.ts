@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { verifyNewValidators } from "./availability";
 
+vi.mock("@/session", () => ({
+  sessionFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+}));
+
 const deposit = {
   pubkey: "AF".repeat(48),
   withdrawal_credentials: "01" + "00".repeat(31),

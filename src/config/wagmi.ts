@@ -9,6 +9,8 @@ import { hoodi as viemHoodi, mainnet as viemMainnet } from "viem/chains";
 import { createConfig, type Config } from "wagmi";
 import { injected } from "wagmi/connectors";
 
+import { sessionFetch } from "@/session";
+
 import { runtimeConfig } from "./runtimeConfig";
 
 const getLocalRpcUrl = (networkPath: "/rpc/mainnet" | "/rpc/hoodi"): string => {
@@ -93,7 +95,7 @@ const buildTransport = (
   envVarName: string,
 ): Transport => {
   if (rpcEnabled) {
-    return http(getLocalRpcUrl(networkPath));
+    return http(getLocalRpcUrl(networkPath), { fetchFn: sessionFetch });
   }
   return createBrowserWalletTransport(chain, envVarName, () => config);
 };

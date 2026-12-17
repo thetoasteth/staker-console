@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useConnection, useChainId } from "wagmi";
 
 import { getApiBaseURL } from "@/config/networks";
+import { sessionFetch } from "@/session";
 import {
   Credentials,
   ValidatorsData,
@@ -22,7 +23,7 @@ const apiFetch = async (
     const endpoint = `/v1/validators/${address}`;
     const url = `${baseUrl}${endpoint}`;
 
-    const response = await fetch(url.toString());
+    const response = await sessionFetch(url.toString());
 
     if (response.status === 404 && (await response.text()) === "") {
       return [];
