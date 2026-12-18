@@ -4,11 +4,12 @@ import { useChainId } from "wagmi";
 import { getApiBaseURL, getSlotsPerEpoch } from "@/config/networks";
 import { sessionFetch } from "@/session";
 import { HeadResponse } from "@/types";
+import { apiError } from "@/utils/apiError";
 
 const fetchHead = async (apiBaseUrl: string): Promise<HeadResponse> => {
   const response = await sessionFetch(`${apiBaseUrl}/v1/head`);
   if (!response.ok) {
-    throw new Error("Failed to fetch head");
+    throw await apiError(response);
   }
   return response.json();
 };

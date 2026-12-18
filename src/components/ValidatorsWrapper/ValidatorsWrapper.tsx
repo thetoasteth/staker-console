@@ -4,29 +4,19 @@ import { ReactNode } from "react";
 
 import { NoValidators } from "@/components/NoValidators";
 import { useValidators } from "@/hooks/useValidators";
-import { Validator } from "@/types";
 
 interface ValidatorsWrapperParams {
   children?: ReactNode;
-  searchedValidator?: Validator | null;
 }
 
 /**
  * Wrapper for tables that make use of useValidators.
  * Will handle loading, error, and an empty data set.
  */
-export const ValidatorsWrapper = ({
-  children,
-  searchedValidator,
-}: ValidatorsWrapperParams) => {
-  const {
-    data: validatorData,
-    isLoading,
-    isLoadingError,
-    error,
-  } = useValidators();
+export const ValidatorsWrapper = ({ children }: ValidatorsWrapperParams) => {
+  const { data: validatorData, isLoading, isError, error } = useValidators();
 
-  return isLoadingError ? (
+  return isError ? (
     <Alert
       className="my-6 rounded-xl bg-error/50 text-white"
       severity="error"
@@ -39,7 +29,7 @@ export const ValidatorsWrapper = ({
     <div className="mt-4 flex justify-center">
       <CircularProgress />
     </div>
-  ) : validatorData?.validatorCount === 0 && !searchedValidator ? (
+  ) : validatorData?.validatorCount === 0 ? (
     <NoValidators />
   ) : (
     children

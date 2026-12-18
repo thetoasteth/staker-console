@@ -11,7 +11,7 @@ export const useBuilderSupport = () => {
   const chainId = useChainId();
   const { address } = useConnection();
   const forkVersion = getGloasForkVersion(chainId);
-  const { data, isPending, isLoadingError, refetch } = useForkInfo();
+  const { data, isPending, isLoadingError, error, refetch } = useForkInfo();
 
   const forkActive =
     !isPending &&
@@ -28,6 +28,7 @@ export const useBuilderSupport = () => {
 
   if (isPending) {
     return {
+      error: null,
       isLoading: true,
       isError: false,
       backendUnavailable: false,
@@ -38,6 +39,7 @@ export const useBuilderSupport = () => {
 
   if (isLoadingError) {
     return {
+      error,
       isLoading: false,
       isError: true,
       backendUnavailable: false,
@@ -47,6 +49,7 @@ export const useBuilderSupport = () => {
   }
 
   return {
+    error: capability.error,
     isLoading: forkActive && !!address && capability.isLoading,
     isError: false,
     backendUnavailable: forkActive && capability.isError,

@@ -4,11 +4,12 @@ import { useChainId } from "wagmi";
 import { getApiBaseURL } from "@/config/networks";
 import { sessionFetch } from "@/session";
 import { ForkResponse } from "@/types";
+import { apiError } from "@/utils/apiError";
 
 const fetchFork = async (apiBaseUrl: string): Promise<ForkResponse> => {
   const response = await sessionFetch(`${apiBaseUrl}/v1/fork/head`);
   if (!response.ok) {
-    throw new Error("Failed to fetch fork");
+    throw await apiError(response);
   }
   return response.json();
 };

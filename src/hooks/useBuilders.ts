@@ -12,25 +12,22 @@ import {
   convertBuilderResponse,
   parseBuildersResponse,
 } from "@/types/builder";
+import { apiError } from "@/utils/apiError";
 
 export const fetchBuilders = async (
   address: string | undefined,
   chainId: number,
 ): Promise<BuildersResponse[]> => {
-  try {
-    const baseUrl = getApiBaseURL(chainId);
-    const endpoint = `/v1/builders/${address}`;
-    const url = `${baseUrl}${endpoint}`;
+  const baseUrl = getApiBaseURL(chainId);
+  const endpoint = `/v1/builders/${address}`;
+  const url = `${baseUrl}${endpoint}`;
 
-    const response = await sessionFetch(url.toString());
+  const response = await sessionFetch(url.toString());
 
-    if (response.status === 200) {
-      return parseBuildersResponse(await response.json());
-    } else {
-      throw new Error("Failed to retrieve builders");
-    }
-  } catch (e) {
-    throw new Error(`API error: ${e}`, { cause: e });
+  if (response.status === 200) {
+    return parseBuildersResponse(await response.json());
+  } else {
+    throw await apiError(response);
   }
 };
 

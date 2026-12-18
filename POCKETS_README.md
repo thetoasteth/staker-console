@@ -23,6 +23,8 @@ Install [Pockets](https://github.com/runpockets/pockets), then add this Pocket u
   pockets link .
   ```
 
+**The bundled Mainnet backend needs at least 2 GiB of memory.** Open **Resources → Memory limit** in the Pocket and choose **2 GiB** or higher. Stop and start an existing installation for this change to take effect.
+
 For both new installations and upgrades, set **Runtime variables** before clicking **Build & start**. Set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the node endpoints for each network. Recheck saved endpoint values after the upgrade, as they are now secret variables.
 
 Enter the password on the lock screen. No username is required. Missing or short passwords leave the application unavailable. The login page and the minimal `/health` check are public.
@@ -40,7 +42,7 @@ Keep the published port on loopback. Use a dedicated hostname and HTTPS for netw
 - **Single non-root container (`Containerfile`):** Multi-stage build compiling [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) (pinned commit `046292822e75b5d74bdbfd873924ee769275c1a0`, Go static binary) and the Vite/React frontend, served by a dependency-free Node server (`server/index.js`) on `0.0.0.0:8080` with `GET /health`.
 - The `DEPOSIT_BACKEND_COMMIT` build argument pins the backend in both build files. Pockets CLI 0.6.1 rejects the `sources` field, so CI compares this pin with upstream `master` and reports changes for review. Update both pins together after review.
 - **Automatic bundled `deposit-backend`:** When `MAINNET_BEACON_URL` and/or `HOODI_BEACON_URL` is set (and no external `VITE_*_API_URL` override is configured for that network), `server/index.js` automatically starts `deposit-backend` on loopback (`127.0.0.1:18081` for Mainnet, `127.0.0.1:18082` for Hoodi), restarts it with backoff on unexpected exit, and stops it cleanly on container shutdown.
-- **Persistent storage (`/data`):** Stores the offline wallet address preference (`state.json`) and a short-TTL read-through cache (`cache/`) for deposit-backend responses under `DATA_DIR` (default `/data`).
+- **Persistent storage (`/data`):** Stores saved addresses, labels and the last offline wallet preference (`state.json`) and a short-TTL read-through cache (`cache/`) for deposit-backend responses under `DATA_DIR` (default `/data`).
 - **Self-contained:** Zero outbound `previewApis` declared and no third-party endpoints enabled by default.
 - The server reads secrets at runtime. Only enabled network flags, RPC availability and public app URLs reach the browser through the authenticated `/auth/session` response. Keep credentials out of app URLs. The server ignores app URLs containing user information, queries or fragments.
 
@@ -56,7 +58,21 @@ Keep the published port on loopback. Use a dedicated hostname and HTTPS for netw
 | `VITE_MAINNET_APP_URL` | No | Optional URL when Mainnet runs on a separate host/domain. |
 | `VITE_HOODI_APP_URL` | No | Optional URL when Hoodi runs on a separate host/domain. |
 
-> **Mainnet memory note:** Indexing the full Mainnet validator set in memory inside `deposit-backend` can use ~1–2 GB of RAM during refreshes and takes a few seconds on initial startup. Hoodi uses substantially less memory.
+## Monitor multiple wallets
+
+1. Connect your browser wallet or enter an offline address. Open **Dashboard → Manage wallets**.
+2. Enter a public withdrawal address and an optional label, then choose **Add wallet**. Use **Use connected address** to save the current wallet before switching accounts. The pencil edits a label and the trash icon removes an address after confirmation.
+3. Choose **All wallets** in **Wallet filter** to see the connected account and saved addresses on the current network. Each validator public key counts once. The totals include staked ETH, active validators, pending deposits and pending withdrawals. Select an individual wallet to view its validators.
+4. To transact, select one wallet. If it differs from the connected account, verify the full address and click **Use offline wallet**, or switch accounts in your browser extension. The combined view and unmatched addresses are read-only. Changing wallets clears the current validator selection.
+
+The Pocket saves up to 20 addresses with labels of up to 48 characters each. All signed-in users of this installation share the list across devices and networks. Disconnecting clears the last offline reconnect preference and keeps the saved list. Removing a saved entry leaves a connected account connected. Saving a wallet requires only its public address.
+
+## Troubleshoot missing validators
+
+- If a lookup fails, the dashboard identifies the wallet and shows the HTTP status or connection problem. Partial totals include only successful lookups. A dash means no data is available. The console retries validator lookups every 24 seconds.
+- Check **Logs** or run `pockets logs <id> --tail 60` on the host. Proxy diagnostics identify the network, service and status or failure reason. Endpoint URLs are redacted. A proxy HTTP 502 can include a different HTTP status returned by the upstream service.
+- Repeated `SIGKILL` exits during Mainnet startup can indicate memory pressure. The bundled backend builds the validator index before it accepts requests. Check the Pocket's **2 GiB minimum** and the host or VM's available RAM. If necessary, try **4 GiB** and restart the Pocket. Look for `Starting service` on port `18081` for Mainnet.
+- For connection errors, check that the configured Beacon REST endpoint is reachable from the container. Leave the external API override blank when using the bundled backend. If the wallet balance is unavailable, open the account menu for the execution RPC error.
 
 ---
 

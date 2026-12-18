@@ -2,6 +2,7 @@ import { getApiBaseURL } from "@/config/networks";
 import { sessionFetch } from "@/session";
 import { type DepositData } from "@/types";
 import { parseValidatorsResponse } from "@/types/validator";
+import { apiError } from "@/utils/apiError";
 import { isValidPubkey } from "@/utils/hex";
 
 // An empty 404 is deposit-backend's explicit response for an unknown validator.
@@ -40,11 +41,14 @@ export async function verifyNewValidators(
       `${base}/validators/${address}?fresh=1`,
       options,
     );
+    if (response.status !== 200 && response.status !== 404)
+      throw await apiError(response);
     if (response.headers.get("X-Cache") !== "BYPASS")
       throw new Error("Unable to refresh pending deposits.");
-    if (response.status === 404 && (await response.text()) === "") continue;
-    if (response.status !== 200)
-      throw new Error("Unable to verify pending deposits.");
+    if (response.status === 404) {
+      if ((await response.clone().text()) === "") continue;
+      throw await apiError(response);
+    }
     for (const { validator, pending_deposits } of parseValidatorsResponse(
       await response.json(),
     )) {
@@ -73,11 +77,9 @@ export async function verifyNewValidators(
             `Validator ${key} already exists. Use Top-Up to add funds.`,
           );
         }
-        if (
-          response.status !== 404 ||
-          response.headers.get("X-Cache") !== "BYPASS" ||
-          (await response.text()) !== ""
-        ) {
+        if (response.status !== 404 || (await response.clone().text()) !== "")
+          throw await apiError(response);
+        if (response.headers.get("X-Cache") !== "BYPASS") {
           throw new Error(
             `Unable to verify validator ${key}. Check the beacon backend before depositing.`,
           );

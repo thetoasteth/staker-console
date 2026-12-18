@@ -25,7 +25,6 @@ import { ExplorerLink } from "@/components/ExplorerLink";
 import { FilterInput } from "@/components/Input";
 import { ValidatorsWrapper } from "@/components/ValidatorsWrapper";
 import { useSelectedValidator } from "@/context/SelectedValidatorContext";
-import { useValidator } from "@/hooks/useValidator";
 import { useValidators } from "@/hooks/useValidators";
 import { Credentials, TopUpEntry, Validator, ValidatorStatus } from "@/types";
 import { enforceGweiPrecision } from "@/utils/number";
@@ -45,16 +44,10 @@ export const TopUpValidatorTable = ({
 }: TopUpValidatorTableParams) => {
   const { selectedValidator, setSelectedValidator } = useSelectedValidator();
   const { data: validatorData } = useValidators();
-  const [validators, setValidators] = useState<Validator[]>([]);
+  const validators = validatorData.validators;
   const [searchQuery, setSearchQuery] = useState("");
   const [sortAscending, setSortAscending] = useState<boolean>(true);
   const [hoveredRow, setHoveredRow] = useState<string | null>(null);
-
-  const searchedPubkey = useMemo(() => {
-    return searchQuery.length === 98 ? searchQuery : "";
-  }, [searchQuery]);
-
-  const { data: searchedValidator, clearData } = useValidator(searchedPubkey);
 
   const dedupeTopUpEntries = (entries: TopUpEntry[]): TopUpEntry[] => {
     const byPubkey = new Map<string, TopUpEntry>();
@@ -65,13 +58,6 @@ export const TopUpValidatorTable = ({
   };
 
   useEffect(() => {
-    return () => {
-      clearData();
-    };
-    // eslint-disable-next-line @eslint-react/exhaustive-deps -- unmount-only cleanup; clearData is re-created every render, so listing it would drop the query cache on every render
-  }, []);
-
-  useEffect(() => {
     if (selectedValidator) {
       setSearchQuery(selectedValidator.pubkey);
       setSelectedValidator(null);
@@ -79,38 +65,29 @@ export const TopUpValidatorTable = ({
   }, [selectedValidator, setSelectedValidator]);
 
   useEffect(() => {
-    const newValidators = searchedValidator
-      ? [searchedValidator]
-      : validatorData?.validators || [];
-    setValidators(newValidators);
-    setEntries(
-      dedupeTopUpEntries(
-        entries.filter(
-          (e) => !!newValidators.find((v) => v.pubkey === e.validatorPubkey),
-        ),
+    setEntries((current) =>
+      current.filter((entry) =>
+        validators.some((v) => v.pubkey === entry.validatorPubkey),
       ),
     );
-    // eslint-disable-next-line @eslint-react/exhaustive-deps -- prunes entries when the validator list changes; listing entries would loop, since dedupeTopUpEntries always returns a new array and so setEntries would re-trigger this effect
-  }, [searchedValidator, validatorData]);
+  }, [validators, setEntries]);
 
+  // A full public key is also a filter. A lookup outside the connected
+  // wallet must never populate the transaction form.
   const filteredValidators = useMemo(() => {
-    return searchedValidator
-      ? [searchedValidator]
-      : validators
-          .filter(
-            (validator) =>
-              validator.status === ValidatorStatus.active_ongoing &&
-              (validator.pubkey
-                .toLowerCase()
-                .includes(searchQuery.toLowerCase()) ||
-                validator.index.toString().includes(searchQuery)),
-          )
-          .sort((a, b) => {
-            const aIndex = parseInt(a.index);
-            const bIndex = parseInt(b.index);
-            return sortAscending ? aIndex - bIndex : bIndex - aIndex;
-          });
-  }, [searchedValidator, searchQuery, validators, sortAscending]);
+    return validators
+      .filter(
+        (validator) =>
+          validator.status === ValidatorStatus.active_ongoing &&
+          (validator.pubkey.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            validator.index.toString().includes(searchQuery)),
+      )
+      .sort((a, b) => {
+        const aIndex = parseInt(a.index);
+        const bIndex = parseInt(b.index);
+        return sortAscending ? aIndex - bIndex : bIndex - aIndex;
+      });
+  }, [searchQuery, validators, sortAscending]);
 
   const createEntry = (
     index: string,
@@ -214,7 +191,7 @@ export const TopUpValidatorTable = ({
         />
       </Box>
 
-      <ValidatorsWrapper searchedValidator={searchedValidator}>
+      <ValidatorsWrapper>
         <TableContainer>
           <Table>
             <TableHead>

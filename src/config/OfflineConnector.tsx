@@ -1,6 +1,7 @@
 import { createConnector } from "@wagmi/core";
 import {
   Hex,
+  isAddress,
   TransactionSerializable,
   serializeTransaction,
   keccak256,
@@ -154,7 +155,12 @@ export function OfflineConnector(options: OfflineConnectorOptions) {
         config.emitter.emit("change", { chainId });
         return chain;
       },
-      onAccountsChanged() {},
+      onAccountsChanged(accounts: string[]) {
+        const [next] = accounts;
+        if (!address || accounts.length !== 1 || !isAddress(next)) return;
+        address = next;
+        config.emitter.emit("change", { accounts: [address] });
+      },
       onChainChanged() {},
       async onDisconnect() {},
       async getProvider({

@@ -1,5 +1,5 @@
-import { Box, Typography } from "@mui/material";
-import React from "react";
+import { Alert, Box, LinearProgress, Typography } from "@mui/material";
+import type { Address } from "viem";
 import { useConnection } from "wagmi";
 
 import { ConnectWallet } from "@/components/ConnectWallet";
@@ -7,49 +7,120 @@ import { DashboardValidatorsTable } from "@/components/DashboardValidatorsTable"
 import { Meta } from "@/components/Meta";
 import { MetricCard } from "@/components/MetricCard";
 import { PendingBalanceCard } from "@/components/PendingBalanceCard";
-import { useValidators } from "@/hooks/useValidators";
+import { useDashboardValidators } from "@/hooks/useValidators";
+import {
+  useWallets,
+  walletName,
+  walletOptions,
+  type WalletView,
+} from "@/hooks/useWallets";
 
-const Dashboard: React.FC = () => {
-  const { isConnected } = useConnection();
-  const { data: validatorData } = useValidators();
+import { WalletControls } from "./WalletControls";
 
+function Portfolio({
+  connected,
+  view,
+}: {
+  connected: Address;
+  view: WalletView;
+}) {
+  const { data: saved = [], error, isPending } = useWallets();
+  const options = walletOptions(saved, connected, view.filter);
+  const addresses =
+    view.filter === "all" ? options.map((w) => w.address) : [view.filter];
+  const { data, errors, pending, ready } = useDashboardValidators(addresses);
+  const loading = pending || (isPending && view.filter === "all");
+  const incomplete =
+    ready !== addresses.length || (view.filter === "all" && !!error);
+  const wallets = new Map(options.map((w) => [w.address.toLowerCase(), w]));
+  return (
+    <>
+      <Box className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <Typography variant="h4" className="font-bold text-white">
+          Dashboard
+        </Typography>
+        <WalletControls
+          connected={connected}
+          saved={saved}
+          options={options}
+          view={view}
+        />
+      </Box>
+      {error && (
+        <Alert
+          severity="error"
+          variant="filled"
+          className="mb-4 bg-error/50 text-white"
+        >
+          Saved wallets unavailable. {error.message}
+        </Alert>
+      )}
+      {loading && (
+        <LinearProgress aria-label="Loading wallets" className="mb-4" />
+      )}
+      {errors.map(({ address, message }) => (
+        <Alert
+          severity="error"
+          key={address}
+          variant="filled"
+          className="mb-4 bg-error/50 text-white"
+        >
+          <strong>{walletName(wallets.get(address.toLowerCase())!)}</strong> —{" "}
+          {message}
+        </Alert>
+      ))}
+      {!!ready && incomplete && !loading && (
+        <Alert
+          severity="warning"
+          variant="outlined"
+          className="mb-4 text-white"
+        >
+          Partial totals include only the wallets that loaded.
+        </Alert>
+      )}
+      <Box className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <MetricCard
+          title="Total Staked Balance"
+          value={ready ? data.totalBalance.toFixed(4) : "—"}
+          subtitle={
+            view.filter === "all"
+              ? `Across ${ready} of ${addresses.length} wallets`
+              : "Across this wallet’s validators"
+          }
+        />
+        <MetricCard
+          title="Active Validators"
+          value={ready ? String(data.activeValidatorCount) : "—"}
+          subtitle="Currently performing duties"
+        />
+        <PendingBalanceCard data={ready ? data : undefined} />
+      </Box>
+      <DashboardValidatorsTable
+        data={data}
+        wallets={wallets}
+        canTransact={view.canTransact}
+        emptyMessage={
+          loading
+            ? "Loading validators…"
+            : incomplete
+              ? "Some validator data is unavailable."
+              : "No validators found for this selection."
+        }
+      />
+    </>
+  );
+}
+
+export default function Dashboard({ view }: { view: WalletView }) {
+  const { isConnected, address } = useConnection();
   return (
     <>
       <Meta title="Dashboard" />
-      {!isConnected ? (
-        <ConnectWallet />
+      {isConnected && address ? (
+        <Portfolio connected={address} view={view} />
       ) : (
-        <>
-          <Box className="mb-6">
-            <Typography variant="h4" className="font-bold text-white">
-              Dashboard
-            </Typography>
-          </Box>
-          <Box className="mb-8 flex flex-row gap-6">
-            <Box className="flex-1">
-              <MetricCard
-                title="Total Staked Balance"
-                value={`${validatorData?.totalBalance.toFixed(4) || "0.0000"}`}
-                subtitle="Across all connected validators"
-              />
-            </Box>
-            <Box className="flex-1">
-              <MetricCard
-                title="Active Validators"
-                value={`${validatorData?.activeValidatorCount || 0}`}
-                subtitle="Currently performing duties"
-              />
-            </Box>
-            <Box className="flex-1">
-              <PendingBalanceCard />
-            </Box>
-          </Box>
-
-          <DashboardValidatorsTable />
-        </>
+        <ConnectWallet />
       )}
     </>
   );
-};
-
-export default Dashboard;
+}

@@ -1,9 +1,17 @@
 import { Close } from "@mui/icons-material";
-import { Box, Button, IconButton, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  IconButton,
+  MenuItem,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { isAddress } from "viem";
 
 import { Input } from "@/components/Input";
+import { useWallets, walletName } from "@/hooks/useWallets";
 import { BaseDialog } from "@/modals/BaseDialog";
 
 interface OfflineConnectModalProps {
@@ -17,6 +25,7 @@ export const OfflineConnectModal = ({
   onClose,
   initialAddress,
 }: OfflineConnectModalProps) => {
+  const { data: wallets } = useWallets(open);
   const [address, setAddress] = useState<string>("");
   useEffect(() => {
     if (open) {
@@ -71,6 +80,30 @@ export const OfflineConnectModal = ({
           )}
         </Box>
 
+        {!!wallets?.length && (
+          <TextField
+            select
+            size="small"
+            label="Saved wallets"
+            sx={{
+              bgcolor: "background.paper",
+              "& .MuiSelect-icon": { color: "text.secondary" },
+            }}
+            className="mb-4"
+            value={
+              wallets.find(
+                (w) => w.address.toLowerCase() === address.toLowerCase(),
+              )?.address ?? ""
+            }
+            onChange={(event) => setAddress(event.target.value)}
+          >
+            {wallets.map((w) => (
+              <MenuItem key={w.address} value={w.address}>
+                {walletName(w)}
+              </MenuItem>
+            ))}
+          </TextField>
+        )}
         <Input
           placeholder="Offline Address"
           value={address}

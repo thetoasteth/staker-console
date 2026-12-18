@@ -1,5 +1,6 @@
 import { Add, MoreHoriz } from "@mui/icons-material";
 import {
+  Alert,
   Box,
   Table,
   TableBody,
@@ -28,12 +29,28 @@ import { FilterInput } from "@/components/Input";
 import { PendingValidatorBalanceChange } from "@/components/PendingValidatorBalanceChange";
 import { ValidatorMenu } from "@/components/ValidatorMenu";
 import { ValidatorState } from "@/components/ValidatorState";
-import { ValidatorsWrapper } from "@/components/ValidatorsWrapper";
 import { useValidator } from "@/hooks/useValidator";
-import { useValidators } from "@/hooks/useValidators";
-import { Credentials, Validator, ValidatorStatus } from "@/types/validator";
+import type { Wallet } from "@/hooks/useWallets";
+import {
+  Credentials,
+  Validator,
+  ValidatorsData,
+  ValidatorStatus,
+} from "@/types/validator";
 
-export const DashboardValidatorsTable: React.FC = () => {
+interface Props {
+  data: ValidatorsData;
+  wallets: Map<string, Wallet>;
+  canTransact: boolean;
+  emptyMessage: string;
+}
+
+export const DashboardValidatorsTable = ({
+  data: validatorData,
+  wallets,
+  canTransact,
+  emptyMessage,
+}: Props) => {
   const [hideExited, setHideExited] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
@@ -45,8 +62,11 @@ export const DashboardValidatorsTable: React.FC = () => {
   }, [searchQuery]);
 
   const navigate = useNavigate();
-  const { data: validatorData } = useValidators();
-  const { data: searchedValidator, clearData } = useValidator(searchedPubkey);
+  const {
+    data: searchedValidator,
+    error: searchError,
+    clearData,
+  } = useValidator(searchedPubkey);
 
   useEffect(() => {
     return () => {
@@ -88,20 +108,45 @@ export const DashboardValidatorsTable: React.FC = () => {
     [hideExited, searchQuery, validatorData, sortAscending],
   );
 
+  const isExternal =
+    !!searchedValidator &&
+    !validatorData.validators.some(
+      (v) =>
+        v.pubkey.toLowerCase() === searchedValidator.pubkey.toLowerCase() &&
+        v.withdrawalAddress.toLowerCase() ===
+          searchedValidator.withdrawalAddress.toLowerCase(),
+    );
+
   const withdrawalAddress = (validator: Validator): React.ReactNode => {
     if (validator.credentials.startsWith(Credentials.bls)) {
       return <div>Unset</div>;
     }
 
+    const label = wallets.get(validator.withdrawalAddress.toLowerCase())?.label;
     return (
-      <ExplorerLink hash={validator.withdrawalAddress} shorten type="address" />
+      <>
+        {label && (
+          <Typography
+            variant="body2"
+            className="max-w-40 truncate"
+            title={label}
+          >
+            {label}
+          </Typography>
+        )}
+        <ExplorerLink
+          hash={validator.withdrawalAddress}
+          shorten
+          type="address"
+        />
+      </>
     );
   };
 
   return (
     <Box className="overflow-hidden rounded-sm bg-background p-6">
-      <Box className="mb-4 flex items-center justify-between">
-        <Box className="flex w-full items-center gap-4">
+      <Box className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Box className="flex flex-1 flex-wrap items-center gap-4">
           <Typography className="font-semibold text-white" variant="h6">
             Validators
           </Typography>
@@ -124,19 +169,33 @@ export const DashboardValidatorsTable: React.FC = () => {
             }
           />
         </Box>
-        <Box className="flex justify-end ">
-          <Button
-            color="secondary"
-            variant="contained"
-            startIcon={<Add />}
-            onClick={() => navigate("/deposit")}
-          >
-            Deposit
-          </Button>
-        </Box>
+        {canTransact && (
+          <Box className="flex justify-end ">
+            <Button
+              color="secondary"
+              variant="contained"
+              startIcon={<Add />}
+              onClick={() => navigate("/deposit")}
+            >
+              Deposit
+            </Button>
+          </Box>
+        )}
       </Box>
-
-      <ValidatorsWrapper searchedValidator={searchedValidator}>
+      {isExternal && (
+        <Alert severity="info">
+          This public key is outside the current wallet selection. You can view
+          it here, but actions are disabled.
+        </Alert>
+      )}
+      {searchError && <Alert severity="error">{searchError.message}</Alert>}
+      {!searchedValidator && !filteredValidators.length ? (
+        <Typography color="text.secondary" className="py-8 text-center">
+          {validatorData.validatorCount
+            ? "No validators match these filters."
+            : emptyMessage}
+        </Typography>
+      ) : (
         <TableContainer>
           <Table>
             <TableHead>
@@ -202,9 +261,12 @@ export const DashboardValidatorsTable: React.FC = () => {
                     <PendingValidatorBalanceChange validator={validator} />
                   </CustomTableCell>
                   <CustomTableCell>
-                    {validator.credentials !== Credentials.bls &&
+                    {canTransact &&
+                      !isExternal &&
+                      validator.credentials !== Credentials.bls &&
                       validator.status === ValidatorStatus.active_ongoing && (
                         <IconButton
+                          aria-label={`Actions for validator ${validator.index}`}
                           size="small"
                           className="m-0 p-0 text-secondaryText"
                           onClick={(e) => handleMenuClick(e, validator)}
@@ -218,15 +280,17 @@ export const DashboardValidatorsTable: React.FC = () => {
             </TableBody>
           </Table>
         </TableContainer>
-      </ValidatorsWrapper>
+      )}
 
-      <ValidatorMenu
-        anchorEl={anchorEl}
-        hasValidators={validatorData?.validatorCount !== 0}
-        isExternal={!!searchedValidator}
-        onClose={handleMenuClose}
-        validator={menuValidator}
-      />
+      {canTransact && (
+        <ValidatorMenu
+          anchorEl={anchorEl}
+          hasValidators={validatorData.validatorCount !== 0}
+          isExternal={isExternal}
+          onClose={handleMenuClose}
+          validator={menuValidator}
+        />
+      )}
     </Box>
   );
 };

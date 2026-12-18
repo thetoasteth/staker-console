@@ -10,6 +10,7 @@ import { hasLocalRpc, isAppConfigured, networks } from "@/config/wagmi";
 import ContextProvider from "@/context";
 import { SelectedValidatorProvider } from "@/context/SelectedValidatorContext";
 import { withErrorHandler } from "@/error-handling";
+import { canTransactWith, type Filter } from "@/hooks/useWallets";
 import Routes from "@/routes";
 import Footer from "@/sections/Footer";
 import Header from "@/sections/Header";
@@ -32,6 +33,11 @@ const protectedRoutes = [
 function AppContent() {
   const { isConnected, isDisconnected, address, chainId, connector } =
     useConnection();
+  const [watch, setWatch] = useState<Filter>();
+  const filter = watch ?? address ?? "all";
+  const canTransact = isConnected && canTransactWith(address, filter);
+  const select = (value: Filter) =>
+    setWatch(canTransactWith(address, value) ? undefined : value);
   const configuredChain = useChainId();
   const supported =
     chainId === configuredChain && networks.some((n) => n.id === chainId);
@@ -47,6 +53,7 @@ function AppContent() {
       setHasConnected(true);
     } else if (hasConnected && isDisconnected) {
       setHasConnected(false);
+      setWatch(undefined);
       void saveOfflineAddress(null);
     }
   }, [isConnected, hasConnected, isDisconnected]);
@@ -75,7 +82,7 @@ function AppContent() {
 
   return (
     <Box id="root" className="flex h-dvh overflow-hidden">
-      <Sidebar />
+      <Sidebar canTransact={canTransact} />
       <Box className="flex h-full grow flex-col justify-between overflow-hidden">
         <Header />
         <ScrollToTop>
@@ -90,9 +97,9 @@ function AppContent() {
                   </Typography>
                 ) : (
                   <SelectedValidatorProvider
-                    key={`${connector?.uid}:${chainId}:${address}`}
+                    key={`${connector?.uid}:${chainId}:${address}:${filter}`}
                   >
-                    <Routes />
+                    <Routes view={{ filter, select, canTransact }} />
                   </SelectedValidatorProvider>
                 )}
               </Box>

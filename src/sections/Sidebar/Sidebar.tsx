@@ -12,7 +12,6 @@ import { Box, Divider, List, ListItem, ListItemButton } from "@mui/material";
 import clsx from "clsx";
 import React, { Fragment } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useConnection } from "wagmi";
 
 const sidebarItems = [
   { name: "Dashboard", icon: DashboardIcon, path: "/dashboard" },
@@ -30,10 +29,9 @@ const sidebarItems = [
   },
 ];
 
-const Sidebar: React.FC = () => {
+const Sidebar: React.FC<{ canTransact: boolean }> = ({ canTransact }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isConnected } = useConnection();
 
   return (
     <Box className="flex h-full w-20 flex-col border-r border-divider bg-background">
@@ -61,7 +59,7 @@ const Sidebar: React.FC = () => {
           const Icon = item.icon;
           const isActive = location.pathname === item.path;
           const isDashboard = item.path === "/dashboard";
-          const isEnabled = isDashboard || isConnected;
+          const isEnabled = isDashboard || canTransact;
 
           return (
             <Fragment key={item.name}>

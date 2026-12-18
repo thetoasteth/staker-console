@@ -407,6 +407,77 @@ describe("Pocket HTTP server", () => {
     assert.equal((await reloadRes.json()).offlineAddress, VALID_ADDRESS);
   });
 
+  it("merges saved wallet edits, keeps labels across disconnects and supports old state files", async () => {
+    const fixture = await createTempFixture();
+    const { port } = await bootTestServer(fixture);
+    const url = `http://127.0.0.1:${port}/api/state`;
+    const put = (patch) => authenticatedFetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    await writeFile(path.join(fixture.dataDir, "state.json"), JSON.stringify({ offlineAddress: VALID_ADDRESS }));
+    assert.deepEqual((await (await authenticatedFetch(url)).json()).wallets, []);
+    const wallet = { address: VALID_ADDRESS, label: "Primary" };
+    const other = { address: "0x" + "ab".repeat(20), label: "Secondary" };
+    await Promise.all([put({ saveWallet: wallet }), put({ saveWallet: other }), put({ offlineAddress: null })]);
+    const renamed = await (await put({ saveWallet: {
+      address: VALID_ADDRESS.replace("d8", "D8"), label: " Updated ",
+    } })).json();
+    assert.equal(renamed.offlineAddress, null);
+    assert.equal(renamed.wallets.length, 2);
+    assert.equal(renamed.wallets.find(w => w.address === VALID_ADDRESS).label, "Updated");
+    for (const patch of [
+      { saveWallet: { ...wallet, label: "x".repeat(49) } },
+      { saveWallet: { ...wallet, label: "bad\nlabel" } },
+      { saveWallet: { ...wallet, address: "invalid" } },
+      { removeWallet: 42 },
+    ]) assert.equal((await put(patch)).status, 400);
+    await put({ removeWallet: VALID_ADDRESS });
+    const restart = await bootTestServer(fixture);
+    const state = await authenticatedFetch(`http://127.0.0.1:${restart.port}/api/state`);
+    assert.deepEqual((await state.json()).wallets, [other]);
+  });
+
+  it("reports upstream statuses and transport failures without logging endpoints or wallet data", async () => {
+    const logs = [];
+    const secret = "https://private.invalid/secret?token=hidden";
+    const responses = [
+      () => new Response(secret, { status: 503 }),
+      () => { throw new TypeError(secret, { cause: { code: "ECONNREFUSED" } }); },
+      () => new Response(secret, { status: 429 }),
+      () => Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Failed " + secret } }),
+      () => { throw new DOMException(secret, "TimeoutError"); },
+    ];
+    const { port } = await bootTestServer({
+      ...(await createTempFixture()),
+      env: { MAINNET_API_URL: secret, MAINNET_RPC_URL: secret },
+      fetchImpl: async () => responses.shift()(),
+      logError: line => logs.push(line),
+    });
+    const url = `http://127.0.0.1:${port}`;
+    const validator = () => authenticatedFetch(url + "/api/mainnet/v1/validators/" + VALID_ADDRESS);
+    const rpc = () => authenticatedFetch(url + "/rpc/mainnet", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method: "eth_chainId", id: 1 }),
+    });
+    for (const [request, status, pattern] of [
+      [validator, 502, /HTTP 503 Service Unavailable/],
+      [validator, 502, /Connection refused.*ECONNREFUSED/],
+      [validator, 429, /HTTP 429/],
+      [rpc, 200, /-32000/],
+      [rpc, 502, /timed out/],
+    ]) {
+      const result = await request();
+      const body = await result.text();
+      assert.equal(result.status, status);
+      assert.match(body, pattern);
+      assert.match(logs.at(-1), pattern);
+      assert.doesNotMatch(body + logs.join(" "), /https?:|private|secret|hidden|0xd8da/i);
+    }
+    assert.equal(logs.length, 5);
+  });
+
   it("proxies JSON-RPC calls to local execution node with method allowlist and CSRF protection", async () => {
     const { dataDir, distDir } = await createTempFixture();
     const rpcCalls = [];
@@ -977,6 +1048,10 @@ describe("Security regressions", () => {
     manager.start();
     child.stderr.end("failed https://example.invalid/secret-token\n");
     child.stdout.end("calling http://example.invalid/secret-token\n");
+    child.emit("exit", null, "SIGKILL");
+    assert.match(manager.lastFailure("mainnet"), /SIGKILL.*2 GiB/);
+    manager.markReady("mainnet");
+    assert.equal(manager.lastFailure("mainnet"), "");
     await manager.stop();
     assert.match(logs.join(" "), /redacted endpoint/);
     assert.doesNotMatch(logs.join(" "), /secret-token/);

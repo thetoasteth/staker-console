@@ -18,6 +18,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import React, { useEffect, useState } from "react";
+import { BaseError } from "viem";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 
 import { Network } from "@/config/networks";
@@ -33,7 +34,11 @@ const Header: React.FC = () => {
   const { address, chainId, connector, isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
   const { mutate: disconnect } = useDisconnect();
-  const { balance, isLoading: balanceLoading } = useConnectedBalance();
+  const {
+    balance,
+    isLoading: balanceLoading,
+    error: balanceError,
+  } = useConnectedBalance();
 
   const [loaded, setLoaded] = useState<boolean>(false);
   const [networkMenuAnchor, setNetworkMenuAnchor] =
@@ -97,9 +102,11 @@ const Header: React.FC = () => {
     disconnect();
   };
 
-  const formattedBalance = balanceLoading
-    ? "…"
-    : `${balance.decimalPlaces(4).toString()} ETH`;
+  const formattedBalance = balanceError
+    ? "Balance unavailable"
+    : balanceLoading
+      ? "…"
+      : `${balance.decimalPlaces(4).toString()} ETH`;
 
   return (
     <Box className="flex h-16 items-center justify-between border-b border-divider bg-[#171717] px-3">
@@ -175,6 +182,18 @@ const Header: React.FC = () => {
                   open={Boolean(accountMenuAnchor)}
                   onClose={() => setAccountMenuAnchor(null)}
                 >
+                  {balanceError && (
+                    <Typography
+                      role="alert"
+                      className="max-w-sm p-3 break-words"
+                      variant="body2"
+                      color="error"
+                    >
+                      {balanceError instanceof BaseError
+                        ? balanceError.details || balanceError.shortMessage
+                        : "Unable to load the wallet balance."}
+                    </Typography>
+                  )}
                   <MenuItem onClick={handleCopyAddress}>
                     <ListItemIcon>
                       {copied ? (

@@ -2,11 +2,11 @@ import { ArrowDownward, ArrowUpward } from "@mui/icons-material";
 import { Card, CardContent, Typography, Box } from "@mui/material";
 import React from "react";
 
-import { useValidators } from "@/hooks/useValidators";
+import type { ValidatorsData } from "@/types/validator";
 
-export const PendingBalanceCard: React.FC = () => {
-  const { data: validatorData } = useValidators();
-
+export const PendingBalanceCard: React.FC<{ data?: ValidatorsData }> = ({
+  data,
+}) => {
   return (
     <Card className="flex h-36 flex-col bg-background">
       <CardContent className="flex flex-col p-6">
@@ -22,7 +22,7 @@ export const PendingBalanceCard: React.FC = () => {
               </Typography>
             </Box>
             <Typography className="text-white" variant="body2">
-              {validatorData.totalDepositAmount.toFixed(4)} ETH
+              {data?.totalDepositAmount.toFixed(4) ?? "—"} ETH
             </Typography>
           </Box>
 
@@ -34,7 +34,7 @@ export const PendingBalanceCard: React.FC = () => {
               </Typography>
             </Box>
             <Typography className="text-white" variant="body2">
-              {validatorData.totalWithdrawalAmount.toFixed(4)} ETH
+              {data?.totalWithdrawalAmount.toFixed(4) ?? "—"} ETH
             </Typography>
           </Box>
         </Box>

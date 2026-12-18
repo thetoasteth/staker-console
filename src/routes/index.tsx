@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
-import { useConnection } from "wagmi";
 
+import type { WalletView } from "@/hooks/useWallets";
 import Builders from "@/pages/Builders";
 import Consolidate from "@/pages/Consolidate";
 import Dashboard from "@/pages/Dashboard";
@@ -11,13 +11,11 @@ import TopUp from "@/pages/TopUp";
 import Upgrade from "@/pages/Upgrade";
 import Version from "@/pages/Version";
 
-function Pages() {
-  const { isConnected } = useConnection();
-
+function Pages({ view }: { view: WalletView }) {
   return (
     <Routes>
-      <Route path="/dashboard" element={<Dashboard />} />
-      {isConnected && (
+      <Route path="/dashboard" element={<Dashboard view={view} />} />
+      {view.canTransact && (
         <>
           <Route path="/deposit" element={<Deposit />} />
           <Route path="/topup" element={<TopUp />} />

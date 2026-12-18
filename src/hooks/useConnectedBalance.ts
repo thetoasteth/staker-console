@@ -8,6 +8,7 @@ export const useConnectedBalance = () => {
     data: walletBalanceResponse,
     isLoading,
     isError,
+    error,
   } = useBalance({ address });
 
   const balance = useMemo(() => {
@@ -18,5 +19,5 @@ export const useConnectedBalance = () => {
         );
   }, [walletBalanceResponse]);
 
-  return { balance, isLoading, isError };
+  return { balance, isLoading, isError, error };
 };

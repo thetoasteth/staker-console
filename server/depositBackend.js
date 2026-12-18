@@ -5,6 +5,10 @@ const MIN_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 const STOP_TIMEOUT_MS = 5_000;
 
+export function redactEndpoints(text) {
+  return text.replace(/https?:\/\/[^\s"]+/gi, "[redacted endpoint]");
+}
+
 /**
  * Parses a comma- or whitespace-separated list of HTTP(S) Beacon Node URLs.
  */
@@ -93,7 +97,7 @@ export function createDepositBackendManager({
       state: "disabled",
       restarts: 0,
       restartTimer: null,
-      lastExitCode: null,
+      lastFailure: "",
     });
   }
 
@@ -117,8 +121,7 @@ export function createDepositBackendManager({
     entry.child = child;
 
     const prefix = `[deposit-backend:${entry.key}]`;
-    const redact = (write) => (line) =>
-      write(line.replace(/https?:\/\/[^\s"]+/gi, "[redacted endpoint]"));
+    const redact = (write) => (line) => write(redactEndpoints(line));
     pipePrefixedLines(child.stdout, prefix, redact(log));
     pipePrefixedLines(child.stderr, prefix, redact(logError));
 
@@ -131,7 +134,8 @@ export function createDepositBackendManager({
         return;
       }
       entry.state = "error";
-      logError(`${prefix} failed to start: ${err.message}`);
+      entry.lastFailure = "Failed to start the bundled backend";
+      logError(`${prefix} ${entry.lastFailure}`);
       scheduleRestart(entry);
     });
 
@@ -139,14 +143,16 @@ export function createDepositBackendManager({
       if (entry.child === child) {
         entry.child = null;
       }
-      entry.lastExitCode = code;
       if (stopping) {
         entry.state = "stopped";
         return;
       }
-      logError(
-        `${prefix} exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "none"})`,
-      );
+      entry.lastFailure = `Last backend exit: ${signal || "code " + code}.`;
+      if (signal === "SIGKILL") {
+        entry.lastFailure += " Check the Pocket memory limit" +
+          (entry.key === "mainnet" ? " (at least 2 GiB for Mainnet)." : ".");
+      }
+      logError(`${prefix} ${entry.lastFailure} Restarting.`);
       scheduleRestart(entry);
     });
   }
@@ -174,6 +180,7 @@ export function createDepositBackendManager({
     if (!isExecutable(binaryPath)) {
       for (const entry of entries.values()) {
         entry.state = "unavailable";
+        entry.lastFailure = "Bundled backend binary unavailable.";
         logError(
           `[deposit-backend:${entry.key}] binary not found or not executable at ${binaryPath}`,
         );
@@ -249,5 +256,10 @@ export function createDepositBackendManager({
     start,
     stop,
     getStatus,
+    lastFailure: (key) => entries.get(key)?.lastFailure,
+    markReady(key) {
+      const entry = entries.get(key);
+      if (entry) entry.lastFailure = "";
+    },
   };
 }

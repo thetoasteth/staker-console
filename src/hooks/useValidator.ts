@@ -9,30 +9,27 @@ import {
   convertValidatorResponse,
   parseValidatorResponse,
 } from "@/types/validator";
+import { apiError } from "@/utils/apiError";
 
 const apiFetch = async (
   pubkey: string,
   chainId: number,
 ): Promise<ValidatorResponse | null> => {
-  try {
-    const baseUrl = getApiBaseURL(chainId);
-    const endpoint = `/v1/validator/${pubkey}`;
-    const url = `${baseUrl}${endpoint}`;
+  const baseUrl = getApiBaseURL(chainId);
+  const endpoint = `/v1/validator/${pubkey}`;
+  const url = `${baseUrl}${endpoint}`;
 
-    const response = await sessionFetch(url.toString());
+  const response = await sessionFetch(url.toString());
 
-    if (response.status === 404 && (await response.text()) === "") {
-      return null;
-    } else if (response.status === 200) {
-      const validator = parseValidatorResponse(await response.json());
-      if (validator?.validator.pubkey.toLowerCase() !== pubkey.toLowerCase())
-        throw new Error("Validator key mismatch");
-      return validator;
-    } else {
-      throw new Error(`Failed to retrieve validator ${pubkey}`);
-    }
-  } catch (e) {
-    throw new Error(`API error: ${e}`, { cause: e });
+  if (response.status === 404 && (await response.clone().text()) === "") {
+    return null;
+  } else if (response.status === 200) {
+    const validator = parseValidatorResponse(await response.json());
+    if (validator?.validator.pubkey.toLowerCase() !== pubkey.toLowerCase())
+      throw new Error("Validator key mismatch");
+    return validator;
+  } else {
+    throw await apiError(response);
   }
 };
 

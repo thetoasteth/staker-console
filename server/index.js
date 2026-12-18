@@ -13,7 +13,7 @@ import {
   sanitizeNextPath,
 } from "./auth.js";
 import { createCache } from "./cache.js";
-import { createDepositBackendManager, parseBeaconUrls } from "./depositBackend.js";
+import { createDepositBackendManager, parseBeaconUrls, redactEndpoints } from "./depositBackend.js";
 import { createStateStore } from "./state.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -379,13 +379,47 @@ async function readLoginBody(req) {
   };
 }
 
+// Never interpolate request URLs, raw fetch errors, headers or response bodies
+// into diagnostics. They can contain credentials, wallet IDs or signed payloads.
+class UpstreamError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function failureReason(err) {
+  if (err instanceof UpstreamError) return err.message;
+  if (err?.name === "TimeoutError" || err?.name === "AbortError") return "Request timed out";
+  const code = err?.cause?.code || err?.code;
+  const reasons = {
+    ECONNREFUSED: "Connection refused",
+    ECONNRESET: "Connection reset",
+    ENOTFOUND: "Host not found",
+    EAI_AGAIN: "DNS temporarily unavailable",
+    EHOSTUNREACH: "Host unreachable",
+    ENETUNREACH: "Network unreachable",
+    ETIMEDOUT: "Connection timed out",
+    UND_ERR_CONNECT_TIMEOUT: "Connection timed out",
+    UND_ERR_SOCKET: "Connection closed",
+    CERT_HAS_EXPIRED: "TLS certificate expired",
+    DEPTH_ZERO_SELF_SIGNED_CERT: "Self-signed TLS certificate",
+  };
+  if (Object.hasOwn(reasons, code)) return `${reasons[code]} (${code})`;
+  return "Upstream request failed";
+}
+
+function httpReason(status) {
+  return `HTTP ${status} ${http.STATUS_CODES[status] || "Unexpected response"}`;
+}
+
 async function readUpstream(response) {
   const chunks = [];
   let size = 0;
   if (!response.body) return Buffer.alloc(0);
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > MAX_UPSTREAM_BODY_BYTES) throw new Error("Upstream response too large");
+    if (size > MAX_UPSTREAM_BODY_BYTES) throw new UpstreamError("Response exceeds the 4 MiB limit");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
@@ -467,9 +501,7 @@ async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl, fresh }) {
   if (gateway) {
     const parsedEndpoint = new URL(endpoint);
     if (parsedEndpoint.protocol !== "https:") {
-      const err = new Error("Preview HTTPS gateway only allows HTTPS endpoints");
-      err.statusCode = 502;
-      throw err;
+      throw new UpstreamError("Preview HTTPS gateway only allows HTTPS endpoints");
     }
     const gw = new URL("/fetch", gateway);
     gw.searchParams.set("url", endpoint);
@@ -494,12 +526,17 @@ async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl, fresh }) {
   const body = buffer.toString("utf8");
   const contentType = "application/json; charset=utf-8";
 
-  if (response.status >= 500) {
-    const err = new Error(`Upstream returned HTTP ${response.status}`);
-    err.statusCode = 502;
-    throw err;
+  if (response.status !== 200 && !(response.status === 404 && body === "")) {
+    throw new UpstreamError(httpReason(response.status), response.status);
   }
 
+  if (response.status === 200) {
+    try {
+      JSON.parse(body);
+    } catch {
+      throw new UpstreamError("HTTP 200 with invalid JSON");
+    }
+  }
   return {
     status: response.status,
     contentType,
@@ -508,7 +545,7 @@ async function fetchUpstream(endpoint, { gatewayUrl, fetchImpl, fresh }) {
   };
 }
 
-async function forwardJsonRpc(rpcUrl, rawBody, { fetchImpl }) {
+async function forwardJsonRpc(rpcUrl, rawBody, { fetchImpl, logError }) {
   const response = await fetchImpl(rpcUrl, {
     method: "POST",
     headers: {
@@ -521,7 +558,28 @@ async function forwardJsonRpc(rpcUrl, rawBody, { fetchImpl }) {
     signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
   });
 
-  const buffer = await readUpstream(response);
+  let buffer = await readUpstream(response);
+  const httpFailure = !response.ok && new UpstreamError(httpReason(response.status), response.status);
+  let payload;
+  try {
+    payload = JSON.parse(buffer.toString("utf8"));
+  } catch {
+    throw httpFailure || new UpstreamError("Invalid JSON from execution RPC");
+  }
+  let failed = false;
+  for (const item of Array.isArray(payload) ? payload : [payload]) {
+    if (item?.error) {
+      const code = Number.isInteger(item.error.code) ? item.error.code : "unknown";
+      logError(`${httpReason(response.status)}, JSON-RPC error ${code}`);
+      failed = true;
+    }
+  }
+  if (!failed && httpFailure) throw httpFailure;
+  if (failed) {
+    // Preserve RPC error codes and revert data for viem, stripping URLs.
+    buffer = Buffer.from(JSON.stringify(payload, (key, value) =>
+      typeof value === "string" ? redactEndpoints(value) : value));
+  }
 
   const contentType = "application/json; charset=utf-8";
 
@@ -596,6 +654,7 @@ export function createAppServer(options = {}) {
   const distDir = path.resolve(options.distDir || DEFAULT_DIST_DIR);
   const dataDir = path.resolve(options.dataDir || env.DATA_DIR || "/data");
   const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const logError = options.logError || console.error;
 
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(path.join(dataDir, "cache"), { recursive: true });
@@ -628,7 +687,16 @@ export function createAppServer(options = {}) {
     binaryPath: options.depositBackendBin || settings.depositBackendBin,
     networks: bundledNetworks,
     spawnImpl: options.spawnImpl,
+    logError,
   });
+
+  function upstreamFailure(res, err, service, headOnly, hint = "") {
+    const status = err instanceof UpstreamError && err.status >= 400 && err.status < 500
+      ? err.status : 502;
+    const error = [`${service} — ${failureReason(err)}`, hint].filter(Boolean).join(". ");
+    logError(error);
+    sendJson(res, status, { error }, {}, headOnly);
+  }
 
   function checkDataDirWritable() {
     try {
@@ -942,8 +1010,11 @@ export function createAppServer(options = {}) {
           return;
         }
 
+        const service = `${networkKey} execution RPC`;
         try {
-          const rpcResult = await forwardJsonRpc(rpcUrl, JSON.stringify(parsed), { fetchImpl });
+          const rpcResult = await forwardJsonRpc(rpcUrl, JSON.stringify(parsed), {
+            fetchImpl, logError: reason => logError(`${service} — ${reason}`),
+          });
           res.writeHead(
             rpcResult.status,
             defaultHeaders({
@@ -953,10 +1024,8 @@ export function createAppServer(options = {}) {
             }),
           );
           res.end(rpcResult.body);
-        } catch {
-          sendJson(res, 502, {
-            error: `Failed to reach configured ${networkKey} execution RPC`,
-          });
+        } catch (err) {
+          upstreamFailure(res, err, service, headOnly);
         }
         return;
       }
@@ -1004,12 +1073,15 @@ export function createAppServer(options = {}) {
 
         try {
           const fresh = parsedUrl.searchParams.get("fresh") === "1";
-          const read = () =>
-            fetchUpstream(upstreamUrl, {
+          const read = async () => {
+            const response = await fetchUpstream(upstreamUrl, {
               fresh,
               gatewayUrl: isBundled ? "" : env.POCKETS_HTTPS_GATEWAY,
               fetchImpl,
             });
+            if (isBundled) depositBackendManager.markReady(networkKey);
+            return response;
+          };
           const result = fresh
             ? { ...(await read()), cacheStatus: "BYPASS" }
             : await cache.getOrFetch(cacheKey, route.ttlMs, read);
@@ -1024,14 +1096,10 @@ export function createAppServer(options = {}) {
             }),
           );
           res.end(headOnly ? undefined : payload);
-        } catch {
-          sendJson(
-            res,
-            502,
-            { error: `Failed to reach ${networkKey} deposit-backend upstream` },
-            {},
-            headOnly,
-          );
+        } catch (err) {
+          const routeName = subpath.split("/")[2];
+          upstreamFailure(res, err, `${networkKey} deposit-backend (${routeName})`, headOnly,
+            isBundled ? depositBackendManager.lastFailure(networkKey) : "");
         }
         return;
       }
