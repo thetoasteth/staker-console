@@ -15,3 +15,4 @@
 - Sync upstream fork-version builder detection and wallet connection initialization fixes
 - Add labeled wallets and a combined dashboard, report upstream failures and document Mainnet memory needs
 - Add Pockets Edition badge next to the Staker Console header title
+- Sync upstream epoch-aware fork version check for builder support

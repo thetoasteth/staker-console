@@ -1,23 +1,40 @@
 import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { useChainId, useConnection } from "wagmi";
 
-import { getGloasForkVersion } from "@/config/networks";
-import { isForkVersionActive } from "@/utils/fork";
+import { getGloasForkVersion, getSlotsPerEpoch } from "@/config/networks";
+import { getActiveForkVersion, isForkVersionActive } from "@/utils/fork";
 
 import { fetchBuilders } from "./useBuilders";
+import { toEpoch, useHead } from "./useCurrentEpoch";
 import { useForkInfo } from "./useForkInfo";
 
 export const useBuilderSupport = () => {
   const chainId = useChainId();
   const { address } = useConnection();
   const forkVersion = getGloasForkVersion(chainId);
-  const { data, isPending, isLoadingError, error, refetch } = useForkInfo();
+  const fork = useForkInfo();
+  const head = useHead();
+  const currentEpoch = toEpoch(head.data, getSlotsPerEpoch(chainId));
+
+  const { refetch: refetchFork } = fork;
+  const { refetch: refetchHead } = head;
+  const refetch = useCallback(() => {
+    refetchFork();
+    refetchHead();
+  }, [refetchFork, refetchHead]);
 
   const forkActive =
-    !isPending &&
-    !isLoadingError &&
-    !!data?.data &&
-    isForkVersionActive(data.data.current_version, forkVersion);
+    !fork.isPending &&
+    !head.isPending &&
+    !fork.isLoadingError &&
+    !head.isLoadingError &&
+    currentEpoch !== undefined &&
+    !!fork.data?.data &&
+    isForkVersionActive(
+      getActiveForkVersion(fork.data.data, currentEpoch),
+      forkVersion,
+    );
 
   const capability = useQuery({
     queryKey: ["builders", address, chainId],
@@ -26,7 +43,7 @@ export const useBuilderSupport = () => {
     retry: false,
   });
 
-  if (isPending) {
+  if (fork.isPending || head.isPending) {
     return {
       error: null,
       isLoading: true,
@@ -37,9 +54,13 @@ export const useBuilderSupport = () => {
     };
   }
 
-  if (isLoadingError) {
+  if (
+    fork.isLoadingError ||
+    head.isLoadingError ||
+    currentEpoch === undefined
+  ) {
     return {
-      error,
+      error: fork.error ?? head.error,
       isLoading: false,
       isError: true,
       backendUnavailable: false,
