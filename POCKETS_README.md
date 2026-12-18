@@ -1,6 +1,6 @@
 # Staker Console — Pockets Edition
 
-This branch (`pockets`) packages [**Staker Console**](https://github.com/ethstaker/staker-console) as a self-hosted [**Pockets**](https://github.com/runpockets/pockets) app configured to run **fully locally against your own Ethereum Beacon & Execution nodes with zero third-party providers** — bundling [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) on loopback, removing Reown/WalletConnect Cloud, eliminating public RPC and beacon backend defaults, proxying execution JSON-RPC through your own node, and persisting state and cache under `/data`.
+This branch (`pockets`) packages [**Staker Console**](https://github.com/ethstaker/staker-console) as a self-hosted [**Pockets**](https://github.com/runpockets/pockets) multi-container (`pockets.dev/v1alpha2` Compose) app configured to run **fully locally against your own Ethereum Beacon & Execution nodes with zero third-party providers**: running [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) from EthStaker's official GHCR image as separate internal containers, removing Reown/WalletConnect Cloud, eliminating public RPC and beacon backend defaults, proxying execution JSON-RPC through your own node, and persisting state and cache under `/data`.
 
 > For a quick overview and upstream links, see [README.md](./README.md).
 
@@ -23,9 +23,21 @@ Install [Pockets](https://github.com/runpockets/pockets), then add this Pocket u
   pockets link .
   ```
 
-**The bundled Mainnet backend needs at least 4 GiB of memory.** Open **Resources → Memory limit** in the Pocket and choose **4 GiB** or higher. Stop and start an existing installation for this change to take effect.
+For a new installation, set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the [runtime variables](#runtime--configuration) for each network before clicking **Build & start**.
 
-For both new installations and upgrades, set **Runtime variables** before clicking **Build & start**. Set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the node endpoints for each network. Recheck saved endpoint values after the upgrade, as they are now secret variables.
+### Upgrading from a single container
+
+1. In **Data & Backups**, make a backup of the existing Pocket and confirm it completed. The managed `data` volume contains `/data/state.json` with your saved addresses, labels and offline signer preference.
+2. Use **Update** on the existing Pocket with a Pockets release that supports `v1alpha2` Compose apps. Keeping the same project and volume name lets the console reuse its data. A fresh installation gets a separate volume. If the upgrade option is unavailable, keep the existing installation and backup while you check Pockets compatibility.
+3. Verify your installed runtime variables, unlock the updated console and check **Manage wallets** and the active signer. Allow time for the configured backend to index before checking validator counts.
+
+### Memory and beacon node requirements
+
+The console has a 512 MiB limit, Mainnet has 4 GiB and Hoodi has 512 MiB. These are per-container ceilings. The two backends idle when unused. Budget space for the host, container runtime and any other workloads in addition to the services you enable.
+
+The [v1.0.0 backend](https://github.com/ethstaker/deposit-backend/blob/v1.0.0/beacon/client.go#L156-L239) requests the full beacon state and validator registry in parallel, including during initial indexing. Each configured beacon endpoint or private proxy must allow `GET /eth/v2/debug/beacon/states/{slot}`. Keep this access restricted to the backend. A network's memory demand depends on its state size. Check peak memory during startup and subsequent refreshes on your host, especially if you run both networks.
+
+### Sign in
 
 Enter the password on the lock screen. The username field is prefilled as `staker` for browser password managers; only the password is checked. Missing or short passwords leave the application unavailable. The login page and the minimal `/health` check are public.
 
@@ -39,22 +51,25 @@ Keep the published port on loopback. Use a dedicated hostname and HTTPS for netw
 
 ## Runtime & Configuration
 
-- **Single non-root container (`Containerfile`):** Multi-stage build compiling [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) (pinned commit `046292822e75b5d74bdbfd873924ee769275c1a0`, Go static binary) and the Vite/React frontend, served by a dependency-free Node server (`server/index.js`) on `0.0.0.0:8080` with `GET /health`.
-- The `DEPOSIT_BACKEND_COMMIT` build argument pins the backend in both build files. Pockets CLI 0.6.1 rejects the `sources` field, so CI compares this pin with upstream `master` and reports changes for review. Update both pins together after review.
-- **Automatic bundled `deposit-backend`:** When `MAINNET_BEACON_URL` and/or `HOODI_BEACON_URL` is set (and no external `VITE_*_API_URL` override is configured for that network), `server/index.js` automatically starts `deposit-backend` on loopback (`127.0.0.1:18081` for Mainnet, `127.0.0.1:18082` for Hoodi), passes a container-derived Go `GOMEMLIMIT` when a cgroup memory cap is present, restarts it with backoff on unexpected exit, and stops it cleanly on container shutdown.
-- **Persistent storage (`/data`):** Stores saved addresses, labels and the last offline wallet preference (`state.json`) and a short-TTL read-through cache (`cache/`) for deposit-backend responses under `DATA_DIR` (default `/data`).
+- **Multi-service Compose stack (`pocket.yaml` + `compose.yaml`):**
+  - `console`: Non-root Node 26 container (`Containerfile`, `mem_limit: 512m`) serving the Vite/React frontend, lock screen, and `/api` + `/rpc` proxies on `0.0.0.0:8080` with `GET /health`.
+  - `deposit-backend-mainnet` (`mem_limit: 4g`, `GOMEMLIMIT=3584MiB`) and `deposit-backend-hoodi` (`mem_limit: 512m`, `GOMEMLIMIT=400MiB`): Non-root (`65534:65534`), read-only containers running EthStaker's official multi-arch `ghcr.io/ethstaker/deposit-backend:1.0.0` image (pinned by digest in `compose.yaml`).
+- **Automatic conditional backend startup:** `scripts/run-deposit-backend.sh` (mounted read-only via Compose `configs`) starts each backend container with deduplicated `-beacon-url` flags and optional `-api-key` when `MAINNET_BEACON_URL` / `HOODI_BEACON_URL` is configured, and idles when a network is unused or a valid `VITE_*_API_URL` overrides it. Use absolute HTTP(S) URLs. Each network’s API key is sent to all its configured beacon endpoints, so only include trusted fallbacks.
+- **Persistent storage (`/data`):** Managed volume `data` (`backupPolicy: auto`) mounted on `console` stores saved addresses, labels, the last offline wallet preference (`state.json`), and a short-TTL read-through cache (`cache/`) under `DATA_DIR` (default `/data`).
 - **Self-contained:** Zero outbound `previewApis` declared and no third-party endpoints enabled by default.
 - The server reads secrets at runtime. Only enabled network flags, RPC availability and public app URLs reach the browser through the authenticated `/auth/session` response. Keep credentials out of app URLs. The server ignores app URLs containing user information, queries or fragments.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `CONSOLE_PASSWORD` | Yes | Random password of at least 8 characters to unlock the console. |
-| `MAINNET_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Automatically starts the bundled `deposit-backend`. Supports comma-separated fallback URLs. |
+| `MAINNET_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-mainnet`. Supports comma-separated fallback URLs. |
+| `MAINNET_BEACON_API_KEY` | No | Optional `X-API-Key` header sent to your Mainnet Beacon Node. |
 | `MAINNET_RPC_URL` | Required for offline signing | Local/self-hosted Mainnet Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/mainnet`. |
-| `HOODI_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Automatically starts the bundled `deposit-backend`. Supports comma-separated fallback URLs. |
+| `HOODI_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-hoodi`. Supports comma-separated fallback URLs. |
+| `HOODI_BEACON_API_KEY` | No | Optional `X-API-Key` header sent to your Hoodi Beacon Node. |
 | `HOODI_RPC_URL` | Required for offline signing | Local/self-hosted Hoodi Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/hoodi`. |
-| `VITE_MAINNET_API_URL` | No | Optional override for an external self-hosted Mainnet `deposit-backend` URL (skips starting the bundled Mainnet `deposit-backend`). |
-| `VITE_HOODI_API_URL` | No | Optional override for an external self-hosted Hoodi `deposit-backend` URL (skips starting the bundled Hoodi `deposit-backend`). |
+| `VITE_MAINNET_API_URL` | No | Optional override for an external self-hosted Mainnet `deposit-backend` URL (leaves `deposit-backend-mainnet` idle). |
+| `VITE_HOODI_API_URL` | No | Optional override for an external self-hosted Hoodi `deposit-backend` URL (leaves `deposit-backend-hoodi` idle). |
 | `VITE_MAINNET_APP_URL` | No | Optional URL when Mainnet runs on a separate host/domain. |
 | `VITE_HOODI_APP_URL` | No | Optional URL when Hoodi runs on a separate host/domain. |
 
@@ -71,8 +86,9 @@ The Pocket saves up to 20 addresses. New and edited labels can have up to 24 cha
 
 - If a lookup fails, the dashboard identifies the wallet and shows the HTTP status or connection problem. Partial totals include only successful lookups. A dash means no data is available. The console retries validator lookups every 24 seconds.
 - Check **Logs** or run `pockets logs <id> --tail 60` on the host. Proxy diagnostics identify the network, service and status or failure reason. Endpoint URLs are redacted. A proxy HTTP 502 can include a different HTTP status returned by the upstream service.
-- Repeated `SIGKILL` exits during Mainnet startup or refresh indicate memory pressure. The bundled backend builds the full validator index before it accepts requests and automatically sets Go's soft `GOMEMLIMIT` from the container cgroup limit. Check the Pocket's **4 GiB minimum** and the host or VM's available RAM, then restart the Pocket. Look for `Starting service` on port `18081` for Mainnet.
-- For connection errors, check that the configured Beacon REST endpoint is reachable from the container. Leave the external API override blank when using the bundled backend. If the wallet balance is unavailable, open the account menu for the execution RPC error.
+- A successful console `/health` check covers the console and its data directory. Each backend starts accepting requests only after building its index. Check the matching `deposit-backend-mainnet` or `deposit-backend-hoodi` logs for startup failures. If state retrieval fails, verify the debug state route and API key permissions on every fallback.
+- For repeated restarts or exit code 137, check container OOM events and the memory limit of the Proxmox guest. A container can hit its own limit even when the host has free RAM. For a confirmed container OOM, raise that service’s `mem_limit` and adjust its Go soft limit (`GOMEMLIMIT`) below the new ceiling to leave room for other allocations. Apply the updated Compose configuration and recheck usage during a refresh.
+- For connection errors, check that the configured Beacon REST endpoint is reachable from the `deposit-backend-*` container. Leave the external API override blank when using the companion Compose backend. If the wallet balance is unavailable, open the account menu for the execution RPC error.
 
 ---
 
@@ -92,7 +108,7 @@ The Pocket saves up to 20 addresses. New and edited labels can have up to 24 cha
 - New deposits bypass the console cache to check each public key and look up pending deposits for each execution withdrawal address. The backend must return an empty HTTP 404 for an unknown key or address. Lookup failures block the request. Offline deposits repeat these checks before broadcast. A backend can lag behind new submissions, so check the wallet for earlier transactions too.
 - If confirmation fails, **Check status** queries the existing submission. Save the hash before closing the dialog or changing wallets. Transaction progress is held in memory. Confirm the outcome before starting another request.
 - Single withdrawals and consolidations stop if the fee rises above the reviewed amount. Review the new amount before trying again. Verify the entire offline transaction on the signing device.
-- The bundled backend supports validators only. Builder controls require an active fork and a compatible external backend that returns a valid JSON array for `/v1/builders/{address}` and supports `/v1/builder/{pubkey}`.
+- `ghcr.io/ethstaker/deposit-backend:1.0.0` supports both validators and builders (`/v1/builders/{address}` and `/v1/builder/{pubkey}`). Builder controls activate automatically once the connected network reaches a builder-capable fork.
 - The proxy limits decoded responses to 4 MiB and concurrent API requests to 32. The cache keeps up to 32 memory entries and 128 disk entries. Expired entries cannot satisfy failed refreshes.
 
 ## Local Development, Testing & Docker
@@ -111,7 +127,7 @@ npm run build
 pockets validate
 ```
 
-CI also checks npm advisories and runs `govulncheck` against the pinned Go backend revision.
+CI also checks npm advisories and checks image manifests and runs `govulncheck` against the Go backend release tag in `compose.yaml`.
 
 ### Local Vite development
 
@@ -125,18 +141,18 @@ MAINNET_RPC_URL=http://127.0.0.1:8545
 
 Run `node --env-file=.env server/index.js` in one terminal and `npm run dev` in another. Visit `http://127.0.0.1:3001/login` to unlock the console, then use `http://127.0.0.1:3001/`. The Vite development server proxies the login, API, RPC and runtime configuration to the Node server on loopback port 8080. Keep the development server private.
 
-### Build & run with Docker / Podman
+### Build & run with Docker Compose / Podman Compose
 
-The default Dockerfile and Containerfile both serve the authenticated console on port 8080. Export `CONSOLE_PASSWORD` securely before running the container.
+`compose.yaml` builds `console` from `Containerfile` and pulls `ghcr.io/ethstaker/deposit-backend:1.0.0` for the Mainnet and Hoodi backend services. Export `CONSOLE_PASSWORD` and your node URLs securely (or place them in a private, untracked `.env` file) and bind port `8080` on loopback if running outside Pockets:
 
 ```bash
-docker build -f Containerfile -t staker-console .
-docker run -p 127.0.0.1:8080:8080 \
-  -e CONSOLE_PASSWORD \
-  -e MAINNET_BEACON_URL=http://host.docker.internal:5052 \
-  -e MAINNET_RPC_URL=http://host.docker.internal:8545 \
-  staker-console
+CONSOLE_PASSWORD="your-strong-random-password" \
+MAINNET_BEACON_URL="http://host.docker.internal:5052" \
+MAINNET_RPC_URL="http://host.docker.internal:8545" \
+docker compose -f compose.yaml up --build
 ```
+
+To expose the console on loopback outside Pockets, add a small local override file with `ports: ["127.0.0.1:8080:8080"]` on `console` (Pockets handles loopback port publishing automatically and warns on `ports:` in the main `compose.yaml`).
 
 ---
 
@@ -144,4 +160,4 @@ docker run -p 127.0.0.1:8080:8080 \
 
 This fork extends [ethstaker/staker-console](https://github.com/ethstaker/staker-console) with local authentication and additional checks for deposits, network selection, fees, offline signing and confirmation recovery.
 
-Staker Console is licensed under GPL-3.0. The bundled [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) binary is licensed under AGPL-3.0 and runs as a separate loopback process.
+Staker Console is licensed under GPL-3.0. The companion [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) container image is licensed under AGPL-3.0 and runs in separate containers.

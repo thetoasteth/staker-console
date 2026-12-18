@@ -55,14 +55,8 @@ const BuildersOverview: React.FC = () => {
 
 const Builders: React.FC = () => {
   const chainId = useChainId();
-  const {
-    isLoading,
-    isError,
-    isSupported,
-    backendUnavailable,
-    refetch,
-    error,
-  } = useBuilderSupport();
+  const { isLoading, isError, isSupported, refetch, error } =
+    useBuilderSupport();
 
   return (
     <>
@@ -107,11 +101,6 @@ const Builders: React.FC = () => {
         </Alert>
       ) : isSupported ? (
         <BuildersOverview />
-      ) : backendUnavailable ? (
-        <Typography role="alert">
-          Builder operations require a compatible external backend. The bundled
-          backend only supports validators. {error?.message}
-        </Typography>
       ) : (
         <Box className="flex min-h-[300px] flex-col items-center justify-center rounded-sm bg-background p-6 text-center">
           <Typography variant="h6" className="mb-3 font-semibold text-white">

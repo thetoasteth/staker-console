@@ -4,12 +4,15 @@ import {
   Check,
   ContentCopy,
   ExpandMore,
-  InfoOutlined,
   LockOutlined,
   Logout,
 } from "@mui/icons-material";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
@@ -22,6 +25,7 @@ import React, { useEffect, useState } from "react";
 import { BaseError, type Address } from "viem";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 
+import { OfflineSignerBadge } from "@/components/OfflineSignerBadge/OfflineSignerBadge";
 import { PocketsEditionBadge } from "@/components/PocketsBrand";
 import { Network } from "@/config/networks";
 import { runtimeConfig } from "@/config/runtimeConfig";
@@ -34,11 +38,12 @@ import { OFFLINE_SIGNER_TOOLTIP } from "@/utils/offlineState";
 const shortenAddress = (addr: string): string =>
   `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
-// Key this item by address so a pending clipboard write can only confirm its own wallet.
-function CopyAddressMenuItem({
-  address,
-  ...props
-}: { address: Address } & React.ComponentProps<typeof MenuItem>) {
+type CopyAddressProps = {
+  address: Address;
+  onCopyFailed: (address: Address) => void;
+};
+
+function useAddressCopy({ address, onCopyFailed }: CopyAddressProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -47,22 +52,61 @@ function CopyAddressMenuItem({
     return () => window.clearTimeout(timeout);
   }, [copied]);
 
-  const handleCopyAddress = async () => {
+  const copy = async (event: React.MouseEvent) => {
+    // A copy button inside a signer row must never select the signer.
+    event.stopPropagation();
     try {
       await navigator.clipboard.writeText(address);
       setCopied(true);
     } catch {
       setCopied(false);
+      onCopyFailed(address);
     }
   };
+  return { copied, copy };
+}
 
+// Key this item by address so a pending clipboard write can only confirm its own wallet.
+function CopyAddressMenuItem({
+  address,
+  onCopyFailed,
+  ...props
+}: CopyAddressProps & React.ComponentProps<typeof MenuItem>) {
+  const { copied, copy } = useAddressCopy({ address, onCopyFailed });
   return (
-    <MenuItem {...props} onClick={handleCopyAddress}>
+    <MenuItem {...props} onClick={copy}>
       <ListItemIcon>
         {copied ? <Check fontSize="small" /> : <ContentCopy fontSize="small" />}
       </ListItemIcon>
       <ListItemText>{copied ? "Copied!" : "Copy Address"}</ListItemText>
     </MenuItem>
+  );
+}
+
+function CopyAddressIconButton({
+  address,
+  onCopyFailed,
+  label,
+}: CopyAddressProps & { label?: string }) {
+  const { copied, copy } = useAddressCopy({ address, onCopyFailed });
+
+  return (
+    <Tooltip title={copied ? "Copied!" : "Copy address"}>
+      <IconButton
+        size="small"
+        edge="end"
+        className="ml-2 shrink-0 text-secondaryText hover:text-white"
+        aria-label={copied ? "Copied address" : `Copy ${label || address}`}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={copy}
+      >
+        {copied ? (
+          <Check fontSize="small" color="primary" />
+        ) : (
+          <ContentCopy fontSize="small" />
+        )}
+      </IconButton>
+    </Tooltip>
   );
 }
 
@@ -84,12 +128,14 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   const [loaded, setLoaded] = useState<boolean>(false);
   const [networkMenuAnchor, setNetworkMenuAnchor] =
     useState<null | HTMLElement>(null);
-  // A delayed tooltip event must never replace or dismiss the open wallet menu.
-  const [accountOverlay, setAccountOverlay] = useState<
-    "tooltip" | HTMLElement | null
-  >(null);
-  const accountMenuAnchor =
-    accountOverlay === "tooltip" ? null : accountOverlay;
+  const [accountMenuAnchor, setAccountMenuAnchor] =
+    useState<null | HTMLElement>(null);
+
+  const [manualCopyAddress, setManualCopyAddress] = useState<Address>();
+  const showManualCopy = (target: Address) => {
+    setAccountMenuAnchor(null);
+    setManualCopyAddress(target);
+  };
 
   // Checks if the network has changed and will redirect the user to a domain-specific URL if
   // provided via env. We also have to check this network isn't selected on app initialization
@@ -118,10 +164,7 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   }, [chainId, loaded]);
 
   const activeNetwork = networks.find((n) => n.id === chainId);
-  const activeNetworkLabel =
-    networks.length === 1 && activeNetwork?.id === Network.Mainnet
-      ? "Ethereum only"
-      : (activeNetwork?.name ?? `Chain ${chainId ?? ""}`);
+  const activeNetworkLabel = activeNetwork?.name ?? `Chain ${chainId ?? ""}`;
   const isOfflineWallet = connector?.id === "offline";
   const activeLabel = address
     ? saved.find((w) => w.address.toLowerCase() === address.toLowerCase())
@@ -138,12 +181,12 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   };
 
   const handleDisconnect = () => {
-    setAccountOverlay(null);
+    setAccountMenuAnchor(null);
     disconnect();
   };
 
   const handleSwitchOfflineSigner = (nextAddress: Address) => {
-    setAccountOverlay(null);
+    setAccountMenuAnchor(null);
     onSwitchOfflineSigner?.(nextAddress);
   };
 
@@ -213,81 +256,50 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
 
             {address && (
               <>
-                <Tooltip
-                  arrow
-                  describeChild
-                  disableInteractive
-                  title={
-                    activeLabel || isOfflineWallet ? (
-                      <>
-                        {activeLabel && (
-                          <span className="block break-words font-semibold">
-                            {activeLabel}
-                          </span>
-                        )}
-                        {isOfflineWallet && OFFLINE_SIGNER_TOOLTIP}
-                      </>
-                    ) : (
-                      ""
-                    )
-                  }
-                  open={accountOverlay === "tooltip"}
-                  onOpen={() =>
-                    setAccountOverlay((current) => current ?? "tooltip")
-                  }
-                  onClose={() =>
-                    setAccountOverlay((current) =>
-                      current === "tooltip" ? null : current,
-                    )
-                  }
-                  slotProps={{
-                    transition: { timeout: { enter: 150, exit: 0 } },
+                <Button
+                  variant="outlined"
+                  color={isOfflineWallet ? "secondary" : "primary"}
+                  size="small"
+                  endIcon={<ExpandMore />}
+                  onClick={(e) => setAccountMenuAnchor(e.currentTarget)}
+                  sx={{
+                    textTransform: "none",
+                    ...(isOfflineWallet && {
+                      borderColor: "rgba(255,255,255,0.28)",
+                      color: "text.primary",
+                      "&:hover": {
+                        borderColor: "rgba(255,255,255,0.5)",
+                      },
+                    }),
                   }}
                 >
-                  <Button
-                    variant="outlined"
-                    color={isOfflineWallet ? "secondary" : "primary"}
-                    size="small"
-                    endIcon={<ExpandMore />}
-                    onClick={(e) => setAccountOverlay(e.currentTarget)}
-                    sx={{
-                      textTransform: "none",
-                      ...(isOfflineWallet && {
-                        borderColor: "rgba(255,255,255,0.28)",
-                        color: "text.primary",
-                        "&:hover": {
-                          borderColor: "rgba(255,255,255,0.5)",
-                        },
-                      }),
-                    }}
-                  >
-                    <Box className="flex items-center gap-2 whitespace-nowrap">
-                      <span className="hidden md:inline">
-                        {formattedBalance}
-                      </span>
-                      <span className="hidden opacity-50 md:inline">|</span>
-                      {activeLabel && (
-                        <>
-                          <span className="hidden max-w-[140px] truncate lg:block">
-                            {activeLabel}
-                          </span>
-                          <span className="hidden opacity-50 lg:inline">·</span>
-                        </>
-                      )}
-                      <span>{shortenAddress(address)}</span>
-                      {isOfflineWallet && (
-                        <span className="hidden items-center gap-1 rounded bg-[#333333] px-1.5 py-0.5 text-xs text-secondaryText sm:inline-flex">
-                          Offline signer
-                          <InfoOutlined sx={{ fontSize: 13 }} />
+                  <Box className="flex items-center gap-2 whitespace-nowrap">
+                    <span className="hidden md:inline">{formattedBalance}</span>
+                    <span className="hidden opacity-50 md:inline">|</span>
+                    {activeLabel && (
+                      <>
+                        <span
+                          className="hidden max-w-[140px] truncate lg:block"
+                          title={activeLabel}
+                        >
+                          {activeLabel}
                         </span>
-                      )}
-                    </Box>
-                  </Button>
-                </Tooltip>
+                        <span className="hidden opacity-50 lg:inline">·</span>
+                      </>
+                    )}
+                    <span>{shortenAddress(address)}</span>
+                    {isOfflineWallet && (
+                      <OfflineSignerBadge
+                        className="max-sm:hidden"
+                        menuOpen={Boolean(accountMenuAnchor)}
+                      />
+                    )}
+                  </Box>
+                </Button>
                 <Menu
                   anchorEl={accountMenuAnchor}
                   open={Boolean(accountMenuAnchor)}
-                  onClose={() => setAccountOverlay(null)}
+                  onClose={() => setAccountMenuAnchor(null)}
                 >
                   <Typography variant="body2" className="px-4 py-2 md:hidden">
                     {formattedBalance}
@@ -361,12 +373,21 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
                                   : undefined
                               }
                             />
+                            <CopyAddressIconButton
+                              address={wallet.address}
+                              label={wallet.label}
+                              onCopyFailed={showManualCopy}
+                            />
                           </MenuItem>
                         );
                       }),
                       <Divider key="offline-signer-divider" />,
                     ]}
-                  <CopyAddressMenuItem key={address} address={address} />
+                  <CopyAddressMenuItem
+                    key={address}
+                    address={address}
+                    onCopyFailed={showManualCopy}
+                  />
                   <Divider />
                   <MenuItem onClick={handleDisconnect}>
                     <ListItemIcon>
@@ -381,6 +402,25 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
             )}
           </>
         )}
+        <Dialog
+          open={!!manualCopyAddress}
+          onClose={() => setManualCopyAddress(undefined)}
+        >
+          <DialogTitle>Copy wallet address manually</DialogTitle>
+          <DialogContent>
+            <Typography role="alert">
+              Clipboard access failed. Select and copy the address below.
+            </Typography>
+            <code className="mt-3 block select-all break-all">
+              {manualCopyAddress}
+            </code>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setManualCopyAddress(undefined)}>
+              Done
+            </Button>
+          </DialogActions>
+        </Dialog>
         <Tooltip title="Lock console">
           <IconButton
             size="small"

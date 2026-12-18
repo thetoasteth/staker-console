@@ -48,7 +48,6 @@ export const useBuilderSupport = () => {
       error: null,
       isLoading: true,
       isError: false,
-      backendUnavailable: false,
       isSupported: false,
       refetch,
     };
@@ -63,7 +62,6 @@ export const useBuilderSupport = () => {
       error: fork.error ?? head.error,
       isLoading: false,
       isError: true,
-      backendUnavailable: false,
       isSupported: false,
       refetch,
     };
@@ -72,9 +70,8 @@ export const useBuilderSupport = () => {
   return {
     error: capability.error,
     isLoading: forkActive && !!address && capability.isLoading,
-    isError: false,
-    backendUnavailable: forkActive && capability.isError,
-    refetch,
+    isError: forkActive && capability.isError,
+    refetch: capability.refetch,
     isSupported: forkActive && !!address && capability.isSuccess,
   };
 };

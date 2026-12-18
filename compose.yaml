@@ -1,0 +1,72 @@
+services:
+  console:
+    build:
+      context: .
+      dockerfile: Containerfile
+    mem_limit: 512m
+    restart: unless-stopped
+    depends_on:
+      - deposit-backend-mainnet
+      - deposit-backend-hoodi
+    volumes:
+      - data:/data
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+      - DATA_DIR=/data
+      - MAINNET_INTERNAL_API_URL=http://deposit-backend-mainnet:8080/api
+      - HOODI_INTERNAL_API_URL=http://deposit-backend-hoodi:8080/api
+      - CONSOLE_PASSWORD
+      - MAINNET_BEACON_URL
+      - MAINNET_RPC_URL
+      - HOODI_BEACON_URL
+      - HOODI_RPC_URL
+      - VITE_MAINNET_API_URL
+      - VITE_HOODI_API_URL
+      - VITE_MAINNET_APP_URL
+      - VITE_HOODI_APP_URL
+
+  deposit-backend-mainnet:
+    image: ghcr.io/ethstaker/deposit-backend:1.0.0@sha256:4072a7911a5cdc8fa9b6917b8e2184faca1c8855d22945f35f3d9a6e1b1bbecb
+    user: "65534:65534"
+    read_only: true
+    mem_limit: 4g
+    restart: unless-stopped
+    configs:
+      - source: run-deposit-backend
+        target: /usr/local/bin/run-deposit-backend.sh
+    entrypoint:
+      - /bin/sh
+      - /usr/local/bin/run-deposit-backend.sh
+    environment:
+      - NETWORK_NAME=mainnet
+      - GOMEMLIMIT=3584MiB
+      - MAINNET_BEACON_URL
+      - MAINNET_BEACON_API_KEY
+      - VITE_MAINNET_API_URL
+
+  deposit-backend-hoodi:
+    image: ghcr.io/ethstaker/deposit-backend:1.0.0@sha256:4072a7911a5cdc8fa9b6917b8e2184faca1c8855d22945f35f3d9a6e1b1bbecb
+    user: "65534:65534"
+    read_only: true
+    mem_limit: 512m
+    restart: unless-stopped
+    configs:
+      - source: run-deposit-backend
+        target: /usr/local/bin/run-deposit-backend.sh
+    entrypoint:
+      - /bin/sh
+      - /usr/local/bin/run-deposit-backend.sh
+    environment:
+      - NETWORK_NAME=hoodi
+      - GOMEMLIMIT=400MiB
+      - HOODI_BEACON_URL
+      - HOODI_BEACON_API_KEY
+      - VITE_HOODI_API_URL
+
+volumes:
+  data: {}
+
+configs:
+  run-deposit-backend:
+    file: ./scripts/run-deposit-backend.sh

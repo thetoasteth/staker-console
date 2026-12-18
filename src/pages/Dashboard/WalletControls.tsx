@@ -3,7 +3,6 @@ import {
   Add,
   DeleteOutlined,
   EditOutlined,
-  InfoOutlined,
 } from "@mui/icons-material";
 import {
   Alert,
@@ -16,13 +15,13 @@ import {
   IconButton,
   MenuItem,
   TextField,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import { useState } from "react";
 import { isAddress, type Address } from "viem";
 import { useConnection } from "wagmi";
 
+import { OfflineSignerBadge } from "@/components/OfflineSignerBadge/OfflineSignerBadge";
 import {
   useEditWallet,
   walletName,
@@ -30,7 +29,6 @@ import {
   type Wallet,
   type WalletView,
 } from "@/hooks/useWallets";
-import { OFFLINE_SIGNER_TOOLTIP } from "@/utils/offlineState";
 
 const MAX_LABEL_LENGTH = 24;
 
@@ -48,13 +46,13 @@ export function WalletControls({ connected, options, saved, view }: Props) {
   const offline = connector?.id === "offline";
   return (
     <>
-      <Box className="flex flex-wrap items-center gap-3">
+      <Box className="flex max-w-full flex-wrap items-center gap-3">
         <TextField
           select
           size="small"
           label="Wallet filter"
           sx={{
-            width: 320,
+            width: offline ? 400 : 320,
             maxWidth: "100%",
             bgcolor: "background.paper",
             "& .MuiSelect-icon": { color: "text.secondary" },
@@ -68,11 +66,12 @@ export function WalletControls({ connected, options, saved, view }: Props) {
               key={wallet.address}
               value={wallet.address.toLowerCase()}
               title={wallet.address}
+              sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}
             >
               {walletName(wallet)}
               {wallet.address.toLowerCase() === connected.toLowerCase()
                 ? offline
-                  ? " · Offline signer"
+                  ? " · Selected as offline signer"
                   : " · Connected"
                 : ""}
             </MenuItem>
@@ -188,12 +187,7 @@ function WalletManager({
                     <span>{wallet.label || "Unlabeled"}</span>
                     {isActive &&
                       (offline ? (
-                        <Tooltip arrow title={OFFLINE_SIGNER_TOOLTIP}>
-                          <span className="inline-flex cursor-help items-center gap-1 rounded bg-[#333333] px-1.5 py-0.5 text-xs text-secondaryText">
-                            Offline signer
-                            <InfoOutlined sx={{ fontSize: 13 }} />
-                          </span>
-                        </Tooltip>
+                        <OfflineSignerBadge />
                       ) : (
                         <span className="text-secondaryText">· Connected</span>
                       ))}

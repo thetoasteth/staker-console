@@ -13,14 +13,10 @@ import {
   sanitizeNextPath,
 } from "./auth.js";
 import { createCache } from "./cache.js";
-import { createDepositBackendManager, parseBeaconUrls, redactEndpoints } from "./depositBackend.js";
 import { createStateStore } from "./state.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIST_DIR = path.resolve(__dirname, "..", "dist");
-const DEFAULT_DEPOSIT_BACKEND_BIN = "/usr/local/bin/deposit-backend";
-const DEFAULT_MAINNET_BACKEND_PORT = 18081;
-const DEFAULT_HOODI_BACKEND_PORT = 18082;
 
 const MAX_STATE_BODY_BYTES = 4 * 1024;
 const MAX_RPC_BODY_BYTES = 1024 * 1024;
@@ -120,23 +116,31 @@ function publicAppUrl(raw) {
   return username || password || search || hash ? "" : url;
 }
 
-function parsePositiveInt(raw, fallback = 0) {
-  const trimmed = cleanEnvValue(raw);
-  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback;
-  const num = Number(trimmed);
-  return Number.isSafeInteger(num) && num > 0 ? num : fallback;
+export function redactEndpoints(text) {
+  return text.replace(/https?:\/\/[^\s"]+/gi, "[redacted endpoint]");
 }
 
-function parsePort(raw, fallback) {
-  const port = parsePositiveInt(raw, fallback);
-  return port >= 1 && port <= 65535 ? port : fallback;
+// Match the companion wrapper's explicit HTTP(S) syntax. new URL alone
+// also accepts shorthand like "http:node" or silently escapes spaces.
+function normalizeBackendUrl(raw) {
+  const value = cleanEnvValue(raw);
+  if (!/^https?:\/\/[^/?#\s]+(?:[/?#]\S*)?$/i.test(value)) return "";
+  return normalizeHttpUrl(value);
+}
+
+export function parseBeaconUrls(raw) {
+  if (typeof raw !== "string") return [];
+  const urls = raw.split(/[\s,]+/).map(normalizeBackendUrl).filter(Boolean);
+  return [...new Set(urls)];
 }
 
 export function resolveRuntimeSettings(env = process.env) {
   const explicitHoodiApiUrl =
-    normalizeHttpUrl(env.VITE_HOODI_API_URL) || normalizeHttpUrl(env.HOODI_API_URL);
+    normalizeBackendUrl(env.VITE_HOODI_API_URL) || normalizeBackendUrl(env.HOODI_API_URL);
   const explicitMainnetApiUrl =
-    normalizeHttpUrl(env.VITE_MAINNET_API_URL) || normalizeHttpUrl(env.MAINNET_API_URL);
+    normalizeBackendUrl(env.VITE_MAINNET_API_URL) || normalizeBackendUrl(env.MAINNET_API_URL);
+  const hoodiInternalApiUrl = normalizeHttpUrl(env.HOODI_INTERNAL_API_URL);
+  const mainnetInternalApiUrl = normalizeHttpUrl(env.MAINNET_INTERNAL_API_URL);
   const hoodiBeaconUrls = parseBeaconUrls(env.HOODI_BEACON_URL || env.VITE_HOODI_BEACON_URL);
   const mainnetBeaconUrls = parseBeaconUrls(env.MAINNET_BEACON_URL || env.VITE_MAINNET_BEACON_URL);
   const hoodiRpcUrl =
@@ -146,34 +150,21 @@ export function resolveRuntimeSettings(env = process.env) {
   const hoodiAppUrl = publicAppUrl(env.VITE_HOODI_APP_URL);
   const mainnetAppUrl = publicAppUrl(env.VITE_MAINNET_APP_URL);
 
-  const depositBackendBin = cleanEnvValue(env.DEPOSIT_BACKEND_BIN) || DEFAULT_DEPOSIT_BACKEND_BIN;
-  const mainnetBackendPort = parsePort(
-    env.MAINNET_DEPOSIT_BACKEND_PORT,
-    DEFAULT_MAINNET_BACKEND_PORT,
-  );
-  const hoodiBackendPort = parsePort(env.HOODI_DEPOSIT_BACKEND_PORT, DEFAULT_HOODI_BACKEND_PORT);
-  const depositBackendRefreshSlots = parsePositiveInt(env.DEPOSIT_BACKEND_REFRESH_SLOTS, 0);
+  const useComposeHoodi =
+    !explicitHoodiApiUrl && hoodiBeaconUrls.length > 0 && Boolean(hoodiInternalApiUrl);
+  const useComposeMainnet =
+    !explicitMainnetApiUrl && mainnetBeaconUrls.length > 0 && Boolean(mainnetInternalApiUrl);
 
-  const useBundledHoodi = !explicitHoodiApiUrl && hoodiBeaconUrls.length > 0;
-  const useBundledMainnet = !explicitMainnetApiUrl && mainnetBeaconUrls.length > 0;
-
-  const hoodiApiUrl =
-    explicitHoodiApiUrl || (useBundledHoodi ? `http://127.0.0.1:${hoodiBackendPort}/api` : "");
-  const mainnetApiUrl =
-    explicitMainnetApiUrl ||
-    (useBundledMainnet ? `http://127.0.0.1:${mainnetBackendPort}/api` : "");
+  const hoodiApiUrl = explicitHoodiApiUrl || (useComposeHoodi ? hoodiInternalApiUrl : "");
+  const mainnetApiUrl = explicitMainnetApiUrl || (useComposeMainnet ? mainnetInternalApiUrl : "");
 
   return {
     hoodiApiUrl,
     mainnetApiUrl,
     hoodiBeaconUrls,
     mainnetBeaconUrls,
-    useBundledHoodi,
-    useBundledMainnet,
-    hoodiBackendPort,
-    mainnetBackendPort,
-    depositBackendBin,
-    depositBackendRefreshSlots,
+    useComposeHoodi,
+    useComposeMainnet,
     hoodiRpcUrl,
     mainnetRpcUrl,
     hoodiAppUrl,
@@ -665,31 +656,6 @@ export function createAppServer(options = {}) {
   const stateStore = createStateStore({ dataDir });
   const settings = resolveRuntimeSettings(env);
 
-  const bundledNetworks = [];
-  if (settings.useBundledMainnet) {
-    bundledNetworks.push({
-      key: "mainnet",
-      port: settings.mainnetBackendPort,
-      beaconUrls: settings.mainnetBeaconUrls,
-      refreshInterval: settings.depositBackendRefreshSlots || undefined,
-    });
-  }
-  if (settings.useBundledHoodi) {
-    bundledNetworks.push({
-      key: "hoodi",
-      port: settings.hoodiBackendPort,
-      beaconUrls: settings.hoodiBeaconUrls,
-      refreshInterval: settings.depositBackendRefreshSlots || undefined,
-    });
-  }
-
-  const depositBackendManager = createDepositBackendManager({
-    binaryPath: options.depositBackendBin || settings.depositBackendBin,
-    networks: bundledNetworks,
-    spawnImpl: options.spawnImpl,
-    logError,
-  });
-
   function upstreamFailure(res, err, service, headOnly, hint = "") {
     const status = err instanceof UpstreamError && err.status >= 400 && err.status < 500
       ? err.status : 502;
@@ -755,7 +721,18 @@ export function createAppServer(options = {}) {
                 hoodi: settings.hoodiRpcEnabled,
                 mainnet: settings.mainnetRpcEnabled,
               },
-              bundledBackends: depositBackendManager.getStatus(),
+              backends: {
+                hoodi: settings.useComposeHoodi
+                  ? "compose"
+                  : settings.hoodiApiUrl
+                    ? "external"
+                    : "disabled",
+                mainnet: settings.useComposeMainnet
+                  ? "compose"
+                  : settings.mainnetApiUrl
+                    ? "external"
+                    : "disabled",
+              },
               configured: Boolean(settings.hoodiEnabled || settings.mainnetEnabled),
             }),
           },
@@ -1045,7 +1022,7 @@ export function createAppServer(options = {}) {
         const isHoodi = pathname.startsWith("/api/hoodi/");
         const networkKey = isHoodi ? "hoodi" : "mainnet";
         const baseUrl = isHoodi ? settings.hoodiApiUrl : settings.mainnetApiUrl;
-        const isBundled = isHoodi ? settings.useBundledHoodi : settings.useBundledMainnet;
+        const isInternalService = isHoodi ? settings.useComposeHoodi : settings.useComposeMainnet;
         if (!baseUrl) {
           sendJson(
             res,
@@ -1064,24 +1041,17 @@ export function createAppServer(options = {}) {
           return;
         }
 
-        if (isBundled && subpath.startsWith("/v1/builder")) {
-          sendJson(res, 501, { error: "Builder API unsupported by bundled backend" }, {}, headOnly);
-          return;
-        }
         const upstreamUrl = buildUpstreamApiUrl(baseUrl, subpath);
         const cacheKey = `${networkKey}:${subpath.toLowerCase()}`;
 
         try {
           const fresh = parsedUrl.searchParams.get("fresh") === "1";
-          const read = async () => {
-            const response = await fetchUpstream(upstreamUrl, {
+          const read = () =>
+            fetchUpstream(upstreamUrl, {
               fresh,
-              gatewayUrl: isBundled ? "" : env.POCKETS_HTTPS_GATEWAY,
+              gatewayUrl: isInternalService ? "" : env.POCKETS_HTTPS_GATEWAY,
               fetchImpl,
             });
-            if (isBundled) depositBackendManager.markReady(networkKey);
-            return response;
-          };
           const result = fresh
             ? { ...(await read()), cacheStatus: "BYPASS" }
             : await cache.getOrFetch(cacheKey, route.ttlMs, read);
@@ -1098,8 +1068,10 @@ export function createAppServer(options = {}) {
           res.end(headOnly ? undefined : payload);
         } catch (err) {
           const routeName = subpath.split("/")[2];
-          upstreamFailure(res, err, `${networkKey} deposit-backend (${routeName})`, headOnly,
-            isBundled ? depositBackendManager.lastFailure(networkKey) : "");
+          const hint = isInternalService && err?.cause?.code === "ECONNREFUSED"
+            ? `Check deposit-backend-${networkKey} logs for startup, beacon state access or memory errors`
+            : "";
+          upstreamFailure(res, err, `${networkKey} deposit-backend (${routeName})`, headOnly, hint);
         }
         return;
       }
@@ -1168,7 +1140,6 @@ export function createAppServer(options = {}) {
     server,
     cache,
     stateStore,
-    depositBackendManager,
     settings,
     dataDir,
     distDir,
@@ -1187,10 +1158,6 @@ export function startServer(options = {}) {
     app.server.once("error", reject);
     app.server.listen(port, host, () => {
       app.server.off("error", reject);
-      app.depositBackendManager.start();
-      app.server.once("close", () => {
-        void app.depositBackendManager.stop();
-      });
       const addr = app.server.address();
       resolve({
         ...app,
@@ -1206,17 +1173,14 @@ const isDirectExecution =
 
 if (isDirectExecution) {
   startServer()
-    .then(({ server, depositBackendManager, host, port, dataDir }) => {
+    .then(({ server, host, port, dataDir }) => {
       console.log(`Staker Console listening on http://${host}:${port} (data: ${dataDir})`);
 
       const shutdown = (signal) => {
         console.log(`Received ${signal}, shutting down gracefully...`);
         const forceExit = setTimeout(() => process.exit(1), 6000);
         forceExit.unref();
-        Promise.allSettled([
-          depositBackendManager.stop(),
-          new Promise((resolve) => server.close(resolve)),
-        ]).finally(() => process.exit(0));
+        new Promise((resolve) => server.close(resolve)).finally(() => process.exit(0));
       };
 
       process.on("SIGTERM", () => shutdown("SIGTERM"));

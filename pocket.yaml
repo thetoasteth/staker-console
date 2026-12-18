@@ -1,19 +1,24 @@
-apiVersion: pockets.dev/v1alpha1
+apiVersion: pockets.dev/v1alpha2
 kind: Pocket
 metadata:
   id: staker-console
   name: "Staker Console"
-  version: "0.1.2"
+  version: "0.2.0"
   description: Manage Ethereum validators locally against your own Beacon & Execution nodes with zero third-party providers.
-runtime:
-  image: localhost/pockets-staker-console:local
+compatibility:
   architectures: [arm64, amd64]
-web:
-  port: 8080
-  healthcheck: /health
-storage:
-  name: data
-  path: /data
+compose:
+  file: compose.yaml
+  entrypoint:
+    service: console
+    port: 8080
+    healthcheck: /health
+  volumeBindings:
+    data:
+      type: managed
+      backupPolicy: auto
+      workload: generic
+      description: Saved wallet addresses, labels, offline signer preferences, and short-TTL beacon API cache.
 runtimeVariables:
   - name: CONSOLE_PASSWORD
     kind: secret
@@ -21,22 +26,28 @@ runtimeVariables:
     purpose: Set a unique random password of at least 8 characters to unlock the console.
   - name: MAINNET_BEACON_URL
     kind: secret
-    purpose: Local/self-hosted Mainnet Beacon Node REST API URL (e.g. http://host.docker.internal:5052). Automatically starts the bundled deposit-backend. Supports comma-separated fallback URLs.
+    purpose: Local/self-hosted Mainnet Beacon Node REST API URL (e.g. http://host.docker.internal:5052). Starts the Mainnet deposit-backend service. Supports comma-separated fallback URLs.
+  - name: MAINNET_BEACON_API_KEY
+    kind: secret
+    purpose: Optional X-API-Key header value if your Mainnet Beacon Node requires API key authentication.
   - name: MAINNET_RPC_URL
     kind: secret
     purpose: Local/self-hosted Mainnet Execution Client JSON-RPC URL (e.g. http://host.docker.internal:8545), proxied same-origin at /rpc/mainnet.
   - name: HOODI_BEACON_URL
     kind: secret
-    purpose: Local/self-hosted Hoodi Beacon Node REST API URL (e.g. http://host.docker.internal:5052). Automatically starts the bundled deposit-backend. Supports comma-separated fallback URLs.
+    purpose: Local/self-hosted Hoodi Beacon Node REST API URL (e.g. http://host.docker.internal:5052). Starts the Hoodi deposit-backend service. Supports comma-separated fallback URLs.
+  - name: HOODI_BEACON_API_KEY
+    kind: secret
+    purpose: Optional X-API-Key header value if your Hoodi Beacon Node requires API key authentication.
   - name: HOODI_RPC_URL
     kind: secret
     purpose: Local/self-hosted Hoodi Execution Client JSON-RPC URL (e.g. http://host.docker.internal:8545), proxied same-origin at /rpc/hoodi.
   - name: VITE_MAINNET_API_URL
     kind: secret
-    purpose: Optional override for an external self-hosted Mainnet deposit-backend API URL (disables the bundled Mainnet deposit-backend when set).
+    purpose: Optional override for an external self-hosted Mainnet deposit-backend API URL (leaves the Mainnet deposit-backend service idle when set).
   - name: VITE_HOODI_API_URL
     kind: secret
-    purpose: Optional override for an external self-hosted Hoodi deposit-backend API URL (disables the bundled Hoodi deposit-backend when set).
+    purpose: Optional override for an external self-hosted Hoodi deposit-backend API URL (leaves the Hoodi deposit-backend service idle when set).
   - name: VITE_MAINNET_APP_URL
     kind: plain
     purpose: Optional URL for a separate Mainnet Staker Console instance.

@@ -150,8 +150,10 @@ function ConfigurationNotice() {
           <li>
             <code>MAINNET_BEACON_URL</code> and/or <code>HOODI_BEACON_URL</code>{" "}
             — Local Beacon Node REST API URL (e.g.{" "}
-            <code>http://host.docker.internal:5052</code>). Automatically starts
-            the bundled <code>deposit-backend</code> on loopback.
+            <code>http://host.docker.internal:5052</code>). Starts the matching
+            Compose <code>deposit-backend</code> service. Your beacon node must
+            allow full state reads at{" "}
+            <code>/eth/v2/debug/beacon/states/&#123;slot&#125;</code>.
           </li>
           <li>
             <code>MAINNET_RPC_URL</code> and/or <code>HOODI_RPC_URL</code> —
@@ -168,7 +170,7 @@ function ConfigurationNotice() {
         </Box>
 
         <Typography variant="body2" className="text-gray-400">
-          Once saved in Pockets under Runtime variables, restart the Pocket or
+          After saving runtime variables in Pockets, restart the Pocket and
           reload this page.
         </Typography>
         <Button onClick={lockConsole}>Lock console</Button>

@@ -21,3 +21,9 @@
 - Clarify offline signer UI with tooltip, neutral header styling, and saved-address switcher
 - Limit wallet label edits to 24 characters and fix header layout and copy feedback
 - Keep the wallet menu clear of tooltips and label Ethereum-only installations
+- Show offline signer help only when hovering over the info icon
+- Clarify which wallet is selected as the offline signer in the wallet filter
+- Update README to document all Pockets Edition differences and remove upstream audit reference
+- Separate deposit-backend into v1alpha2 Compose services using official GHCR v1.0.0 image
+- Keep network badge label as Ethereum and add per-address copy buttons in offline signer menu
+- Fix Compose builds, backend startup and log redaction, empty builder lists and wallet copy failures

@@ -20,21 +20,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify the default Docker build uses the same authenticated runtime
-        run: cmp Dockerfile Containerfile
-      - name: Scan the bundled backend at the Containerfile revision
+      - name: Verify Docker build parity and backend wrapper syntax
         run: |
-          revision=$(sed -n 's/^ARG DEPOSIT_BACKEND_COMMIT=//p' Containerfile)
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          cmp Dockerfile Containerfile
+          sh -n scripts/run-deposit-backend.sh
+          docker compose -f compose.yaml config --quiet
+          # Identical build files can still contain invalid or missing image digests.
+          for image in $(awk '/^FROM / {print $2}' Containerfile); do
+            [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]
+            docker buildx imagetools inspect "$image" > /dev/null
+          done
+      - name: Scan the pinned deposit-backend release from compose.yaml
+        run: |
+          images=$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(ghcr\.io\/ethstaker\/deposit-backend:[^[:space:]]*\)$/\1/p' compose.yaml)
+          [[ "$(printf '%s\n' "$images" | wc -l)" -eq 2 ]]
+          unique=$(printf '%s\n' "$images" | sort -u)
+          [[ "$(printf '%s\n' "$unique" | wc -l)" -eq 1 ]]
+          [[ "$unique" =~ ^ghcr\.io/ethstaker/deposit-backend:([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)@sha256:[0-9a-f]{64}$ ]]
+          version="v${BASH_REMATCH[1]}"
+          docker buildx imagetools inspect "$unique" > /dev/null
           git init "$RUNNER_TEMP/backend"
           cd "$RUNNER_TEMP/backend"
           backend=https://github.com/ethstaker/deposit-backend.git
-          if ! upstream=$(git ls-remote --exit-code "$backend" refs/heads/master | cut -f1); then
-            echo "::warning::Could not check the upstream deposit-backend revision."
-          elif [[ "$upstream" != "$revision" ]]; then
-            echo "::warning file=Containerfile::deposit-backend master differs from the pinned revision. Review $upstream before updating both build files."
-          fi
-          git fetch --depth 1 "$backend" "$revision"
+          git fetch --depth 1 "$backend" "refs/tags/${version}"
           git checkout --detach FETCH_HEAD
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" ./...

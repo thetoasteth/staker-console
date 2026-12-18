@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import {
   chmod,
   mkdir,
@@ -9,25 +10,31 @@ import {
   writeFile,
 } from "node:fs/promises";
 import http from "node:http";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { createCache } from "./cache.js";
 import {
-  computeGoMemLimit,
-  createDepositBackendManager,
-  parseBeaconUrls,
-  readCgroupMemoryLimit,
-} from "./depositBackend.js";
-import {
   buildUpstreamApiUrl,
   matchAllowedApiRoute,
+  parseBeaconUrls,
+  redactEndpoints,
   resolveRuntimeSettings,
   startServer,
   validateJsonRpcPayload,
 } from "./index.js";
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+const RUN_BACKEND_SCRIPT = path.join(
+  REPO_ROOT,
+  "scripts",
+  "run-deposit-backend.sh",
+);
 
 const VALID_ADDRESS = "0xd8da6bf26964af9d7eed9e03e53415d37aa9604a";
 const VALID_PUBKEY = `0x${"ab".repeat(48)}`;
@@ -59,18 +66,6 @@ async function authenticatedFetch(url, options = {}) {
 
 const activeServers = [];
 const tempDirs = [];
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-  });
-}
 
 async function createTempFixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "staker-console-test-"));
@@ -127,7 +122,7 @@ describe("URL helpers, runtime settings, and JSON-RPC validation", () => {
     assert.equal(settings.mainnetRpcUrl, "");
   });
 
-  it("parses Beacon URLs and prefers explicit API URL overrides over bundled deposit-backend", () => {
+  it("parses Beacon URLs and prefers explicit API URL overrides over internal Compose deposit-backend", () => {
     assert.deepEqual(
       parseBeaconUrls(
         "http://127.0.0.1:5052, https://beacon.local:5052 file:///etc/passwd not-a-url http://127.0.0.1:5052",
@@ -135,19 +130,30 @@ describe("URL helpers, runtime settings, and JSON-RPC validation", () => {
       ["http://127.0.0.1:5052/", "https://beacon.local:5052/"],
     );
 
-    const bundled = resolveRuntimeSettings({
+    const noInternal = resolveRuntimeSettings({
       MAINNET_BEACON_URL: "http://127.0.0.1:5052",
-      MAINNET_DEPOSIT_BACKEND_PORT: "19081",
     });
-    assert.equal(bundled.useBundledMainnet, true);
-    assert.equal(bundled.mainnetEnabled, true);
-    assert.equal(bundled.mainnetApiUrl, "http://127.0.0.1:19081/api");
+    assert.equal(noInternal.useComposeMainnet, false);
+    assert.equal(noInternal.mainnetEnabled, false);
+    assert.equal(noInternal.mainnetApiUrl, "");
+
+    const compose = resolveRuntimeSettings({
+      MAINNET_BEACON_URL: "http://127.0.0.1:5052",
+      MAINNET_INTERNAL_API_URL: "http://deposit-backend-mainnet:8080/api",
+    });
+    assert.equal(compose.useComposeMainnet, true);
+    assert.equal(compose.mainnetEnabled, true);
+    assert.equal(
+      compose.mainnetApiUrl,
+      "http://deposit-backend-mainnet:8080/api",
+    );
 
     const overridden = resolveRuntimeSettings({
       MAINNET_BEACON_URL: "http://127.0.0.1:5052",
+      MAINNET_INTERNAL_API_URL: "http://deposit-backend-mainnet:8080/api",
       VITE_MAINNET_API_URL: "http://127.0.0.1:9000/api",
     });
-    assert.equal(overridden.useBundledMainnet, false);
+    assert.equal(overridden.useComposeMainnet, false);
     assert.equal(overridden.mainnetEnabled, true);
     assert.equal(overridden.mainnetApiUrl, "http://127.0.0.1:9000/api");
   });
@@ -725,49 +731,35 @@ describe("Pocket HTTP server", () => {
     assert.doesNotMatch(await staleRes.text(), /cached-stale/);
   });
 
-  it("spawns and proxies to bundled deposit-backend when MAINNET_BEACON_URL is set", async () => {
-    const { root, dataDir, distDir } = await createTempFixture();
-    const backendPort = await getFreePort();
-    const mockBin = path.join(root, "mock-deposit-backend.mjs");
+  it("proxies head and builder APIs to the internal Compose deposit-backend when MAINNET_BEACON_URL is set", async () => {
+    const { dataDir, distDir } = await createTempFixture();
 
-    await writeFile(
-      mockBin,
-      [
-        `#!${process.execPath}`,
-        'import http from "node:http";',
-        "const args = process.argv.slice(2);",
-        'let host = "127.0.0.1";',
-        "let port = 8080;",
-        "const beaconUrls = [];",
-        "for (let i = 0; i < args.length; i += 1) {",
-        '  if (args[i] === "-host") host = args[++i];',
-        '  else if (args[i] === "-port") port = Number(args[++i]);',
-        '  else if (args[i] === "-beacon-url") beaconUrls.push(args[++i]);',
-        "}",
-        "const server = http.createServer((req, res) => {",
-        '  if (req.url === "/api/v1/head") {',
-        '    res.writeHead(200, { "Content-Type": "application/json" });',
-        '    res.end(JSON.stringify({ slot: "999999", beaconUrls }));',
-        "    return;",
-        "  }",
-        "  res.writeHead(404);",
-        "  res.end();",
-        "});",
-        "server.listen(port, host);",
-        'process.on("SIGTERM", () => server.close(() => process.exit(0)));',
-      ].join("\n"),
-      "utf8",
-    );
-    await chmod(mockBin, 0o755);
+    const backendServer = http.createServer((req, res) => {
+      if (req.url === "/api/v1/head") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ slot: "999999" }));
+        return;
+      }
+      if (req.url === `/api/v1/builders/${VALID_ADDRESS}`) {
+        // v1.0.0 signals an address with no builders with a bodyless 404.
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(500);
+      res.end();
+    });
+    await new Promise((resolve) => backendServer.listen(0, "127.0.0.1", resolve));
+    activeServers.push(backendServer);
+    const { port: backendPort } = backendServer.address();
 
     const started = await bootTestServer({
       dataDir,
       distDir,
       env: {
         MAINNET_BEACON_URL: "http://127.0.0.1:5052,http://127.0.0.1:5053",
-        MAINNET_DEPOSIT_BACKEND_PORT: String(backendPort),
-        DEPOSIT_BACKEND_BIN: mockBin,
-        // Verify loopback bundled backend bypasses POCKETS_HTTPS_GATEWAY
+        MAINNET_INTERNAL_API_URL: `http://127.0.0.1:${backendPort}/api`,
+        // Verify internal Compose backend bypasses POCKETS_HTTPS_GATEWAY
         POCKETS_HTTPS_GATEWAY: "http://127.0.0.1:9999",
       },
     });
@@ -779,7 +771,8 @@ describe("Pocket HTTP server", () => {
     const health = await healthRes.json();
     assert.equal(health.configured, true);
     assert.equal(health.networks.mainnet, true);
-    assert.equal(health.bundledBackends.mainnet, "running");
+    assert.equal(health.backends.mainnet, "compose");
+    assert.equal(health.backends.hoodi, "disabled");
 
     const cfgRes = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/runtime-config.js`,
@@ -788,27 +781,160 @@ describe("Pocket HTTP server", () => {
     assert.match(cfgScript, /"mainnetEnabled":true/);
     assert.doesNotMatch(cfgScript, /5052|5053/);
 
-    // Allow five seconds for slow process startup, returning as soon as the mock is ready.
-    let headRes;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      headRes = await authenticatedFetch(
-        `http://127.0.0.1:${started.port}/api/mainnet/v1/head`,
-      );
-      if (headRes.status === 200) break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    const headRes = await authenticatedFetch(
+      `http://127.0.0.1:${started.port}/api/mainnet/v1/head`,
+    );
     assert.equal(headRes.status, 200);
-    assert.deepEqual(await headRes.json(), {
-      slot: "999999",
-      beaconUrls: ["http://127.0.0.1:5052/", "http://127.0.0.1:5053/"],
-    });
+    assert.deepEqual(await headRes.json(), { slot: "999999" });
 
     const builders = await authenticatedFetch(
       `http://127.0.0.1:${started.port}/api/mainnet/v1/builders/${VALID_ADDRESS}`,
     );
-    assert.equal(builders.status, 501);
-    await started.depositBackendManager.stop();
-    assert.equal(started.depositBackendManager.getStatus().mainnet, "stopped");
+    assert.equal(builders.status, 404);
+    assert.equal(builders.headers.get("X-Cache"), "BYPASS");
+    assert.equal(await builders.text(), "");
+  });
+
+  it("identifies the Compose service to check when its index is unavailable", async () => {
+    const logs = [];
+    const { port } = await bootTestServer({
+      ...(await createTempFixture()),
+      env: {
+        HOODI_BEACON_URL: "https://beacon.invalid/secret",
+        HOODI_INTERNAL_API_URL: "http://deposit-backend-hoodi:8080/api",
+      },
+      fetchImpl: async () => {
+        throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+      },
+      logError: line => logs.push(line),
+    });
+    const res = await authenticatedFetch(`http://127.0.0.1:${port}/api/hoodi/v1/head`);
+    assert.equal(res.status, 502);
+    const { error } = await res.json();
+    assert.match(error, /ECONNREFUSED.*deposit-backend-hoodi logs/);
+    assert.deepEqual(logs, [error]);
+    assert.doesNotMatch(error, /https?:|secret|8080/i);
+  });
+
+  it("keeps wrapper startup in sync with the console, filters logs and forwards shutdown", async () => {
+    const { root } = await createTempFixture();
+    const argsFile = path.join(root, "captured-args.json");
+    const mockBin = path.join(root, "mock-deposit-backend.mjs");
+
+    await writeFile(
+      mockBin,
+      [
+        `#!${process.execPath}`,
+        'import { writeFileSync } from "node:fs";',
+        'console.log("provider https://private.invalid/secret-token failed HTTP 503");',
+        'console.error("GET HTTP://node.invalid/secret?token=hidden timed out");',
+        'console.error("key", process.env.MAINNET_BEACON_API_KEY);',
+        'process.exitCode = Number(process.env.MOCK_EXIT || 0);',
+        'if (process.env.MOCK_WAIT) {',
+        '  const timeout = setTimeout(() => process.exit(1), 4000);',
+        '  process.once("SIGTERM", () => { clearTimeout(timeout); console.log("shutdown complete"); });',
+        '  console.log("waiting for signal");',
+        '}',
+        `writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)));`,
+      ].join("\n"),
+      "utf8",
+    );
+    await chmod(mockBin, 0o755);
+
+    const runScript = (env, stopWhen) =>
+      new Promise((resolve, reject) => {
+        const child = spawn("/bin/sh", [RUN_BACKEND_SCRIPT], {
+          env: { PATH: process.env.PATH, TMPDIR: root, ...env },
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 5000,
+        });
+        let output = "";
+        child.stdout.on("data", (chunk) => {
+          output += chunk.toString("utf8");
+          if (stopWhen && output.includes(stopWhen)) {
+            stopWhen = undefined;
+            child.kill("SIGTERM");
+          }
+        });
+        child.stderr.on("data", (chunk) => {
+          output += chunk.toString("utf8");
+        });
+        child.once("error", reject);
+        child.once("close", (code, signal) => resolve({ code, signal, output }));
+      });
+
+    const config = {
+      NETWORK_NAME: "mainnet",
+      DEPOSIT_BACKEND_BIN: mockBin,
+      MAINNET_BEACON_URL:
+        "HTTP://127.0.0.1:5052, https://BEACON.local:443/secret-token file:///etc/passwd http://127.0.0.1:5052/",
+      MAINNET_INTERNAL_API_URL: "http://deposit-backend-mainnet:8080/api",
+      VITE_MAINNET_API_URL: "wrong",
+      MAINNET_BEACON_API_KEY: "super-secret-api-key",
+      DEPOSIT_BACKEND_REFRESH_SLOTS: "8",
+    };
+    const settings = resolveRuntimeSettings(config);
+    assert.equal(settings.useComposeMainnet, true);
+    const active = await runScript(config);
+    assert.equal(active.code, 0, active.output);
+    assert.match(active.output, /starting with 2 beacon endpoint\(s\)/);
+    assert.match(active.output, /redacted endpoint.*HTTP 503/);
+    assert.match(active.output, /redacted endpoint.*timed out/);
+    assert.doesNotMatch(active.output, /secret|hidden|https?:|private\.invalid|node\.invalid/i);
+
+    const captured = JSON.parse(await readFile(argsFile, "utf8"));
+    assert.deepEqual(captured, [
+      "-host",
+      "0.0.0.0",
+      "-port",
+      "8080",
+      "-log-level",
+      "info",
+      "-beacon-url",
+      "http://127.0.0.1:5052",
+      "-beacon-url",
+      "https://beacon.local/secret-token",
+      "-api-key",
+      "super-secret-api-key",
+      "-refreshInterval",
+      "8",
+    ]);
+
+    assert.deepEqual(
+      captured.flatMap((arg, i) => arg === "-beacon-url" ? [new URL(captured[i + 1]).href] : []),
+      settings.mainnetBeaconUrls,
+    );
+
+    const stopped = await runScript({ ...config, MOCK_WAIT: "1" }, "waiting for signal");
+    assert.equal(stopped.code, 0);
+    assert.match(stopped.output, /shutdown complete/);
+
+    const failed = await runScript({
+      NETWORK_NAME: "hoodi",
+      DEPOSIT_BACKEND_BIN: mockBin,
+      HOODI_BEACON_URL: "https://[::1]:5052",
+      VITE_HOODI_API_URL: "http://bad:90000",
+      MOCK_EXIT: "137",
+    });
+    assert.equal(failed.code, 137);
+    assert.match(failed.output, /SIGKILL.*memory/);
+    const hoodiArgs = JSON.parse(await readFile(argsFile, "utf8"));
+    assert.deepEqual(hoodiArgs.slice(-2), ["-beacon-url", "https://[::1]:5052"]);
+
+    // Verify idle mode exits cleanly on SIGTERM when unconfigured or overridden
+    for (const idleEnv of [
+      { NETWORK_NAME: "hoodi", DEPOSIT_BACKEND_BIN: mockBin },
+      {
+        NETWORK_NAME: "mainnet",
+        DEPOSIT_BACKEND_BIN: mockBin,
+        MAINNET_BEACON_URL: "http://127.0.0.1:5052",
+        VITE_MAINNET_API_URL: "  HTTP://external-backend:8080/api  ",
+      },
+    ]) {
+      const result = await runScript(idleEnv, "idle (");
+      assert.equal(result.code, 0);
+      assert.match(result.output, /idle \(/);
+    }
   });
 });
 
@@ -1044,122 +1170,15 @@ describe("Security regressions", () => {
     assert.equal(limited.status, 429);
   });
 
-  it("keeps console secrets out of child processes and redacts logged endpoints", async () => {
-    const { EventEmitter } = await import("node:events");
-    const { PassThrough } = await import("node:stream");
-    const logs = [];
-    const child = Object.assign(new EventEmitter(), {
-      stdout: new PassThrough(),
-      stderr: new PassThrough(),
-      exitCode: 0,
-    });
-    const manager = createDepositBackendManager({
-      binaryPath: process.execPath,
-      networks: [
-        {
-          key: "mainnet",
-          port: 18081,
-          beaconUrls: ["https://example.invalid/secret-token"],
-        },
-      ],
-      log: (line) => logs.push(line),
-      logError: (line) => logs.push(line),
-      readMemoryLimit: () => null,
-      spawnImpl: (_bin, _args, opts) => {
-        assert.deepEqual(Object.keys(opts.env), ["PATH"]);
-        return child;
-      },
-    });
-    manager.start();
-    child.stderr.end("failed https://example.invalid/secret-token\n");
-    child.stdout.end("calling http://example.invalid/secret-token\n");
-    child.emit("exit", null, "SIGKILL");
-    assert.match(manager.lastFailure("mainnet"), /SIGKILL.*4 GiB/);
-    manager.markReady("mainnet");
-    assert.equal(manager.lastFailure("mainnet"), "");
-    await manager.stop();
-    assert.match(logs.join(" "), /redacted endpoint/);
-    assert.doesNotMatch(logs.join(" "), /secret-token/);
-  });
-
-  it("derives Go GOMEMLIMIT from container cgroup limits and skips unlimited caps", async () => {
-    const { EventEmitter } = await import("node:events");
-    const { PassThrough } = await import("node:stream");
-    const { root } = await createTempFixture();
-
-    const v2File = path.join(root, "memory.max");
-    const v1File = path.join(root, "memory.limit_in_bytes");
-    await writeFile(v2File, "4294967296\n", "utf8");
-    assert.equal(readCgroupMemoryLimit([v2File, v1File]), 4 * 1024 * 1024 * 1024);
-
-    await writeFile(v2File, "max\n", "utf8");
-    assert.equal(readCgroupMemoryLimit([v2File, v1File]), null);
-
-    await writeFile(v1File, "2147483648\n", "utf8");
-    assert.equal(
-      readCgroupMemoryLimit([path.join(root, "missing"), v1File]),
-      2 * 1024 * 1024 * 1024,
-    );
-
-    await writeFile(v1File, "9223372036854771712\n", "utf8");
-    assert.equal(readCgroupMemoryLimit([v1File]), null);
-
-    assert.equal(computeGoMemLimit(null, { key: "mainnet" }), "");
-    assert.equal(computeGoMemLimit(256 * 1024 * 1024, { key: "mainnet" }), "");
-    assert.equal(
-      computeGoMemLimit(4 * 1024 * 1024 * 1024, { key: "mainnet" }),
-      "3276MiB",
+  it("redacts endpoint URLs from error logs", () => {
+    const output = redactEndpoints(
+      "failed https://example.invalid/secret-token and http://127.0.0.1:5052/eth",
     );
     assert.equal(
-      computeGoMemLimit(2 * 1024 * 1024 * 1024, { key: "mainnet" }),
-      "1638MiB",
+      output,
+      "failed [redacted endpoint] and [redacted endpoint]",
     );
-    assert.equal(
-      computeGoMemLimit(4 * 1024 * 1024 * 1024, {
-        key: "mainnet",
-        networkKeys: ["mainnet", "hoodi"],
-      }),
-      "2764MiB",
-    );
-    assert.equal(
-      computeGoMemLimit(4 * 1024 * 1024 * 1024, {
-        key: "hoodi",
-        networkKeys: ["mainnet", "hoodi"],
-      }),
-      "512MiB",
-    );
-
-    const spawnedEnvs = new Map();
-    const logs = [];
-    const manager = createDepositBackendManager({
-      binaryPath: process.execPath,
-      networks: [
-        { key: "mainnet", port: 18081, beaconUrls: ["http://127.0.0.1:5052"] },
-        { key: "hoodi", port: 18082, beaconUrls: ["http://127.0.0.1:5053"] },
-      ],
-      readMemoryLimit: () => 4 * 1024 * 1024 * 1024,
-      log: (line) => logs.push(line),
-      logError: (line) => logs.push(line),
-      spawnImpl: (_bin, args, opts) => {
-        const port = args[args.indexOf("-port") + 1];
-        spawnedEnvs.set(port, opts.env);
-        return Object.assign(new EventEmitter(), {
-          stdout: new PassThrough(),
-          stderr: new PassThrough(),
-          exitCode: 0,
-        });
-      },
-    });
-    manager.start();
-    assert.deepEqual(Object.keys(spawnedEnvs.get("18081")).sort(), [
-      "GOMEMLIMIT",
-      "PATH",
-    ]);
-    assert.equal(spawnedEnvs.get("18081").GOMEMLIMIT, "2764MiB");
-    assert.equal(spawnedEnvs.get("18082").GOMEMLIMIT, "512MiB");
-    assert.match(logs.join("\n"), /GOMEMLIMIT=2764MiB/);
-    assert.match(logs.join("\n"), /GOMEMLIMIT=512MiB/);
-    await manager.stop();
+    assert.doesNotMatch(output, /secret-token|5052/);
   });
 
   it("allows transaction lookup while rejecting ambiguous RPC fields", () => {

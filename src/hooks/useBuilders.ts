@@ -24,6 +24,14 @@ export const fetchBuilders = async (
 
   const response = await sessionFetch(url.toString());
 
+  // The backend returns an empty 404 for addresses with no builders. Only
+  // accept an uncached response passed through by our allowlisted proxy.
+  if (
+    response.status === 404 &&
+    response.headers.get("X-Cache") === "BYPASS" &&
+    (await response.clone().text()) === ""
+  )
+    return [];
   if (response.status === 200) {
     return parseBuildersResponse(await response.json());
   } else {
