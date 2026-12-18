@@ -21,6 +21,7 @@ import React, { useEffect, useState } from "react";
 import { BaseError } from "viem";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 
+import { PocketsEditionBadge } from "@/components/PocketsBrand";
 import { Network } from "@/config/networks";
 import { runtimeConfig } from "@/config/runtimeConfig";
 import { networks } from "@/config/wagmi";
@@ -110,10 +111,11 @@ const Header: React.FC = () => {
 
   return (
     <Box className="flex h-16 items-center justify-between border-b border-divider bg-[#171717] px-3">
-      <Box className="flex items-center">
+      <Box className="flex items-center gap-3.5">
         <Typography variant="h6" className="font-thin">
           Staker Console
         </Typography>
+        <PocketsEditionBadge size="xs" />
       </Box>
       <Box className="flex items-center gap-3">
         {isConnected && (
