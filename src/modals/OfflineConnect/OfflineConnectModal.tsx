@@ -44,9 +44,7 @@ export const OfflineConnectModal = ({
       <Box className="flex justify-between items-center px-6 py-4 mb-4 border-b border-b-[#404040]">
         <Box className="flex-1" />
         <Typography variant="h5" className="font-semibold text-white">
-          {initialAddress
-            ? "Reconnect Offline Wallet"
-            : "Connect to Offline Wallet"}
+          {initialAddress ? "Resume Offline Signer" : "Use Offline Signer"}
         </Typography>
         <Box className="flex flex-1 justify-end">
           <IconButton
@@ -62,15 +60,15 @@ export const OfflineConnectModal = ({
         <Box className="flex flex-col gap-2 mb-4">
           {initialAddress ? (
             <Typography>
-              This console previously saved an offline wallet at this address.
-              Confirm below to reconnect, or enter a different address.
+              This console previously used this address for offline signing.
+              Confirm below to continue, or enter a different address.
             </Typography>
           ) : (
             <>
               <Typography>
-                Specify an address to an offline wallet. When attempting a
-                transaction, the unsigned transaction details will be provided
-                to you.
+                Specify an address for offline signing. Balances and validators
+                are loaded live from your node, and any transaction will be
+                prepared unsigned for you to sign externally.
               </Typography>
               <Typography>
                 It will be your responsibility to sign the transaction in a
@@ -105,7 +103,7 @@ export const OfflineConnectModal = ({
           </TextField>
         )}
         <Input
-          placeholder="Offline Address"
+          placeholder="Offline Signer Address"
           value={address}
           setValue={setAddress}
         />
@@ -127,7 +125,7 @@ export const OfflineConnectModal = ({
               disabled={!validAddress}
               onClick={() => onClose(address as `0x${string}`)}
             >
-              {initialAddress ? "Reconnect" : "Submit"}
+              {initialAddress ? "Continue" : "Submit"}
             </Button>
           </Box>
         </Box>

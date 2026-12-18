@@ -3,6 +3,7 @@ import {
   Add,
   DeleteOutlined,
   EditOutlined,
+  InfoOutlined,
 } from "@mui/icons-material";
 import {
   Alert,
@@ -15,6 +16,7 @@ import {
   IconButton,
   MenuItem,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { useState } from "react";
@@ -28,7 +30,9 @@ import {
   type Wallet,
   type WalletView,
 } from "@/hooks/useWallets";
-import { saveOfflineAddress } from "@/utils/offlineState";
+import { OFFLINE_SIGNER_TOOLTIP } from "@/utils/offlineState";
+
+const MAX_LABEL_LENGTH = 24;
 
 type Props = {
   connected: Address;
@@ -67,7 +71,9 @@ export function WalletControls({ connected, options, saved, view }: Props) {
             >
               {walletName(wallet)}
               {wallet.address.toLowerCase() === connected.toLowerCase()
-                ? " · Connected"
+                ? offline
+                  ? " · Offline signer"
+                  : " · Connected"
                 : ""}
             </MenuItem>
           ))}
@@ -84,6 +90,7 @@ export function WalletControls({ connected, options, saved, view }: Props) {
       {open && (
         <WalletManager
           connected={connected}
+          offline={offline}
           saved={saved}
           view={view}
           onClose={() => setOpen(false)}
@@ -98,12 +105,9 @@ export function WalletControls({ connected, options, saved, view }: Props) {
             filter !== "all" && offline ? (
               <Button
                 color="inherit"
-                onClick={() => {
-                  connector.onAccountsChanged([filter]);
-                  void saveOfflineAddress(filter);
-                }}
+                onClick={() => view.switchOfflineSigner?.(filter)}
               >
-                Use offline wallet
+                Use as offline signer
               </Button>
             ) : undefined
           }
@@ -113,7 +117,8 @@ export function WalletControls({ connected, options, saved, view }: Props) {
           ) : offline ? (
             <>
               Viewing <code className="break-all">{filter}</code> only. Switch
-              offline wallets to prepare transactions for this address.
+              the active offline signer to prepare transactions for this
+              address.
             </>
           ) : (
             "Read-only view. Select the matching account in your browser wallet to enable transactions."
@@ -126,10 +131,11 @@ export function WalletControls({ connected, options, saved, view }: Props) {
 
 function WalletManager({
   connected,
+  offline,
   saved,
   view,
   onClose,
-}: Omit<Props, "options"> & { onClose: () => void }) {
+}: Omit<Props, "options"> & { offline: boolean; onClose: () => void }) {
   const [address, setAddress] = useState("");
   const [label, setLabel] = useState("");
   const [editing, setEditing] = useState(false);
@@ -138,6 +144,9 @@ function WalletManager({
   const exists = (address: string) =>
     saved.some((w) => w.address.toLowerCase() === address.toLowerCase());
   const duplicate = !editing && exists(address);
+  const labelTooLong = label.length > MAX_LABEL_LENGTH;
+  const canSave =
+    isAddress(address) && !duplicate && !labelTooLong && !edit.isPending;
   function fill(address = "", label = "", editing = false) {
     setAddress(address);
     setLabel(label);
@@ -160,84 +169,111 @@ function WalletManager({
       <DialogTitle>Manage wallets</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary">
-          Saved addresses and labels are shared across this Pocket. Adding an
-          address does not connect it.
+          Saved addresses and labels are shared across this Pocket.{" "}
+          {offline
+            ? "Adding an address does not change the active offline signer."
+            : "Adding an address does not connect it."}
         </Typography>
         <Box className="my-4 max-h-60 overflow-y-auto">
-          {saved.map((wallet) => (
-            <Box
-              key={wallet.address}
-              className="flex items-center gap-1 border-b border-divider py-3"
-            >
-              <Box className="min-w-0 grow">
-                <Typography className="break-all">
-                  {wallet.label || "Unlabeled"}
-                  {wallet.address.toLowerCase() === connected.toLowerCase()
-                    ? " · Connected"
-                    : ""}
-                </Typography>
-                <code className="block break-all text-xs text-secondaryText">
-                  {wallet.address}
-                </code>
-              </Box>
-              {removing === wallet.address ? (
-                <>
-                  <Button
-                    disabled={edit.isPending}
-                    onClick={() => setRemoving(undefined)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={edit.isPending}
-                    color="error"
-                    onClick={() =>
-                      edit.mutate(
-                        { removeWallet: wallet.address },
-                        {
-                          onSuccess: () => {
-                            if (
-                              view.filter.toLowerCase() ===
-                              wallet.address.toLowerCase()
-                            )
-                              view.select(connected);
-                            fill();
+          {saved.map((wallet) => {
+            const isActive =
+              wallet.address.toLowerCase() === connected.toLowerCase();
+            return (
+              <Box
+                key={wallet.address}
+                className="flex items-center gap-1 border-b border-divider py-3"
+              >
+                <Box className="min-w-0 grow">
+                  <Typography className="flex flex-wrap items-center gap-1.5 break-all">
+                    <span>{wallet.label || "Unlabeled"}</span>
+                    {isActive &&
+                      (offline ? (
+                        <Tooltip arrow title={OFFLINE_SIGNER_TOOLTIP}>
+                          <span className="inline-flex cursor-help items-center gap-1 rounded bg-[#333333] px-1.5 py-0.5 text-xs text-secondaryText">
+                            Offline signer
+                            <InfoOutlined sx={{ fontSize: 13 }} />
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <span className="text-secondaryText">· Connected</span>
+                      ))}
+                  </Typography>
+                  <code className="block break-all text-xs text-secondaryText">
+                    {wallet.address}
+                  </code>
+                </Box>
+                {removing === wallet.address ? (
+                  <>
+                    <Button
+                      disabled={edit.isPending}
+                      onClick={() => setRemoving(undefined)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      disabled={edit.isPending}
+                      color="error"
+                      onClick={() =>
+                        edit.mutate(
+                          { removeWallet: wallet.address },
+                          {
+                            onSuccess: () => {
+                              if (
+                                view.filter.toLowerCase() ===
+                                wallet.address.toLowerCase()
+                              )
+                                view.select(connected);
+                              fill();
+                            },
                           },
-                        },
-                      )
-                    }
-                  >
-                    Remove
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <IconButton
-                    color="secondary"
-                    aria-label={`Edit ${walletName(wallet)}`}
-                    disabled={edit.isPending}
-                    onClick={() => fill(wallet.address, wallet.label, true)}
-                  >
-                    <EditOutlined fontSize="small" />
-                  </IconButton>
-                  <IconButton
-                    color="secondary"
-                    aria-label={`Remove ${walletName(wallet)}`}
-                    disabled={edit.isPending}
-                    onClick={() => setRemoving(wallet.address)}
-                  >
-                    <DeleteOutlined fontSize="small" />
-                  </IconButton>
-                </>
-              )}
-            </Box>
-          ))}
+                        )
+                      }
+                    >
+                      Remove
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    {offline && !isActive && view.switchOfflineSigner && (
+                      <Button
+                        size="small"
+                        color="secondary"
+                        disabled={edit.isPending}
+                        onClick={() =>
+                          view.switchOfflineSigner?.(wallet.address)
+                        }
+                        sx={{ textTransform: "none", whiteSpace: "nowrap" }}
+                      >
+                        Use as signer
+                      </Button>
+                    )}
+                    <IconButton
+                      color="secondary"
+                      aria-label={`Edit ${walletName(wallet)}`}
+                      disabled={edit.isPending}
+                      onClick={() => fill(wallet.address, wallet.label, true)}
+                    >
+                      <EditOutlined fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                      color="secondary"
+                      aria-label={`Remove ${walletName(wallet)}`}
+                      disabled={edit.isPending}
+                      onClick={() => setRemoving(wallet.address)}
+                    >
+                      <DeleteOutlined fontSize="small" />
+                    </IconButton>
+                  </>
+                )}
+              </Box>
+            );
+          })}
         </Box>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!isAddress(address) || duplicate || edit.isPending) return;
+            if (!canSave) return;
             edit.mutate(
               { saveWallet: { address, label } },
               {
@@ -265,7 +301,9 @@ function WalletManager({
                 color="secondary"
                 onClick={() => fill(connected)}
               >
-                Use connected address
+                {offline
+                  ? "Use active signer address"
+                  : "Use connected address"}
               </Button>
             )}
           </Box>
@@ -291,7 +329,13 @@ function WalletManager({
             value={label}
             disabled={edit.isPending}
             onChange={(event) => setLabel(event.target.value)}
-            slotProps={{ htmlInput: { maxLength: 48 } }}
+            error={labelTooLong}
+            helperText={
+              labelTooLong
+                ? `Shorten this label to ${MAX_LABEL_LENGTH} characters or fewer to save changes.`
+                : `${label.length}/${MAX_LABEL_LENGTH} characters`
+            }
+            slotProps={{ htmlInput: { maxLength: MAX_LABEL_LENGTH } }}
           />
           {edit.error && <Alert severity="error">{edit.error.message}</Alert>}
           <Box className="flex justify-end gap-2">
@@ -303,7 +347,7 @@ function WalletManager({
             <Button
               variant="contained"
               type="submit"
-              disabled={!isAddress(address) || duplicate || edit.isPending}
+              disabled={!canSave}
               startIcon={editing ? undefined : <Add />}
             >
               {editing ? "Save label" : "Add wallet"}

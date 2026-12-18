@@ -16,8 +16,10 @@ import { afterEach, describe, it } from "node:test";
 
 import { createCache } from "./cache.js";
 import {
+  computeGoMemLimit,
   createDepositBackendManager,
   parseBeaconUrls,
+  readCgroupMemoryLimit,
 } from "./depositBackend.js";
 import {
   buildUpstreamApiUrl,
@@ -428,7 +430,7 @@ describe("Pocket HTTP server", () => {
     assert.equal(renamed.wallets.length, 2);
     assert.equal(renamed.wallets.find(w => w.address === VALID_ADDRESS).label, "Updated");
     for (const patch of [
-      { saveWallet: { ...wallet, label: "x".repeat(49) } },
+      { saveWallet: { ...wallet, label: "x".repeat(25) } },
       { saveWallet: { ...wallet, label: "bad\nlabel" } },
       { saveWallet: { ...wallet, address: "invalid" } },
       { removeWallet: 42 },
@@ -437,6 +439,26 @@ describe("Pocket HTTP server", () => {
     const restart = await bootTestServer(fixture);
     const state = await authenticatedFetch(`http://127.0.0.1:${restart.port}/api/state`);
     assert.deepEqual((await state.json()).wallets, [other]);
+  });
+
+  it("preserves legacy labels across writes and limits new and edited labels to 24 characters", async () => {
+    const fixture = await createTempFixture();
+    const { port } = await bootTestServer(fixture);
+    const legacy = { address: VALID_ADDRESS, label: "x".repeat(48) };
+    await writeFile(path.join(fixture.dataDir, "state.json"), JSON.stringify({ wallets: [legacy] }));
+    const url = `http://127.0.0.1:${port}/api/state`;
+    const save = (saveWallet) => authenticatedFetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ saveWallet }),
+    });
+    const other = { address: "0x" + "ab".repeat(20), label: "y".repeat(24) };
+    assert.equal((await save({ ...other, label: other.label + "z" })).status, 400);
+    assert.equal((await save(other)).status, 200);
+    assert.equal((await save({ ...legacy, label: "x".repeat(25) })).status, 400);
+    assert.deepEqual((await (await authenticatedFetch(url)).json()).wallets, [legacy, other]);
+    const renamed = { ...legacy, label: "x".repeat(24) };
+    assert.deepEqual((await (await save(renamed)).json()).wallets, [renamed, other]);
   });
 
   it("reports upstream statuses and transport failures without logging endpoints or wallet data", async () => {
@@ -766,9 +788,9 @@ describe("Pocket HTTP server", () => {
     assert.match(cfgScript, /"mainnetEnabled":true/);
     assert.doesNotMatch(cfgScript, /5052|5053/);
 
-    // Wait briefly for the spawned mock binary to bind its port
+    // Allow five seconds for slow process startup, returning as soon as the mock is ready.
     let headRes;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
       headRes = await authenticatedFetch(
         `http://127.0.0.1:${started.port}/api/mainnet/v1/head`,
       );
@@ -834,8 +856,10 @@ describe("Security regressions", () => {
     const loginPage = await fetch(url + "/login?next=%2Fdashboard");
     assert.equal(loginPage.status, 200);
     const loginHtml = await loginPage.text();
+    assert.match(loginHtml, /name="username"/);
+    assert.match(loginHtml, /value="staker"/);
+    assert.match(loginHtml, /autocomplete="username"/);
     assert.match(loginHtml, /type="password"/);
-    assert.doesNotMatch(loginHtml, /name="username"/i);
 
     // Reject cross-origin login
     const crossSiteLogin = await fetch(url + "/auth/login", {
@@ -844,7 +868,7 @@ describe("Security regressions", () => {
         "Content-Type": "application/x-www-form-urlencoded",
         "Sec-Fetch-Site": "cross-site",
       },
-      body: `password=${encodeURIComponent(testPassword)}`,
+      body: `username=staker&password=${encodeURIComponent(testPassword)}`,
     });
     assert.equal(crossSiteLogin.status, 403);
 
@@ -852,7 +876,7 @@ describe("Security regressions", () => {
     const formLogin = await fetch(url + "/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `password=${encodeURIComponent(testPassword)}&next=${encodeURIComponent("//evil.example/phish")}`,
+      body: `username=staker&password=${encodeURIComponent(testPassword)}&next=${encodeURIComponent("//evil.example/phish")}`,
       redirect: "manual",
     });
     assert.equal(formLogin.status, 200);
@@ -1040,6 +1064,7 @@ describe("Security regressions", () => {
       ],
       log: (line) => logs.push(line),
       logError: (line) => logs.push(line),
+      readMemoryLimit: () => null,
       spawnImpl: (_bin, _args, opts) => {
         assert.deepEqual(Object.keys(opts.env), ["PATH"]);
         return child;
@@ -1049,12 +1074,92 @@ describe("Security regressions", () => {
     child.stderr.end("failed https://example.invalid/secret-token\n");
     child.stdout.end("calling http://example.invalid/secret-token\n");
     child.emit("exit", null, "SIGKILL");
-    assert.match(manager.lastFailure("mainnet"), /SIGKILL.*2 GiB/);
+    assert.match(manager.lastFailure("mainnet"), /SIGKILL.*4 GiB/);
     manager.markReady("mainnet");
     assert.equal(manager.lastFailure("mainnet"), "");
     await manager.stop();
     assert.match(logs.join(" "), /redacted endpoint/);
     assert.doesNotMatch(logs.join(" "), /secret-token/);
+  });
+
+  it("derives Go GOMEMLIMIT from container cgroup limits and skips unlimited caps", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { PassThrough } = await import("node:stream");
+    const { root } = await createTempFixture();
+
+    const v2File = path.join(root, "memory.max");
+    const v1File = path.join(root, "memory.limit_in_bytes");
+    await writeFile(v2File, "4294967296\n", "utf8");
+    assert.equal(readCgroupMemoryLimit([v2File, v1File]), 4 * 1024 * 1024 * 1024);
+
+    await writeFile(v2File, "max\n", "utf8");
+    assert.equal(readCgroupMemoryLimit([v2File, v1File]), null);
+
+    await writeFile(v1File, "2147483648\n", "utf8");
+    assert.equal(
+      readCgroupMemoryLimit([path.join(root, "missing"), v1File]),
+      2 * 1024 * 1024 * 1024,
+    );
+
+    await writeFile(v1File, "9223372036854771712\n", "utf8");
+    assert.equal(readCgroupMemoryLimit([v1File]), null);
+
+    assert.equal(computeGoMemLimit(null, { key: "mainnet" }), "");
+    assert.equal(computeGoMemLimit(256 * 1024 * 1024, { key: "mainnet" }), "");
+    assert.equal(
+      computeGoMemLimit(4 * 1024 * 1024 * 1024, { key: "mainnet" }),
+      "3276MiB",
+    );
+    assert.equal(
+      computeGoMemLimit(2 * 1024 * 1024 * 1024, { key: "mainnet" }),
+      "1638MiB",
+    );
+    assert.equal(
+      computeGoMemLimit(4 * 1024 * 1024 * 1024, {
+        key: "mainnet",
+        networkKeys: ["mainnet", "hoodi"],
+      }),
+      "2764MiB",
+    );
+    assert.equal(
+      computeGoMemLimit(4 * 1024 * 1024 * 1024, {
+        key: "hoodi",
+        networkKeys: ["mainnet", "hoodi"],
+      }),
+      "512MiB",
+    );
+
+    const spawnedEnvs = new Map();
+    const logs = [];
+    const manager = createDepositBackendManager({
+      binaryPath: process.execPath,
+      networks: [
+        { key: "mainnet", port: 18081, beaconUrls: ["http://127.0.0.1:5052"] },
+        { key: "hoodi", port: 18082, beaconUrls: ["http://127.0.0.1:5053"] },
+      ],
+      readMemoryLimit: () => 4 * 1024 * 1024 * 1024,
+      log: (line) => logs.push(line),
+      logError: (line) => logs.push(line),
+      spawnImpl: (_bin, args, opts) => {
+        const port = args[args.indexOf("-port") + 1];
+        spawnedEnvs.set(port, opts.env);
+        return Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          exitCode: 0,
+        });
+      },
+    });
+    manager.start();
+    assert.deepEqual(Object.keys(spawnedEnvs.get("18081")).sort(), [
+      "GOMEMLIMIT",
+      "PATH",
+    ]);
+    assert.equal(spawnedEnvs.get("18081").GOMEMLIMIT, "2764MiB");
+    assert.equal(spawnedEnvs.get("18082").GOMEMLIMIT, "512MiB");
+    assert.match(logs.join("\n"), /GOMEMLIMIT=2764MiB/);
+    assert.match(logs.join("\n"), /GOMEMLIMIT=512MiB/);
+    await manager.stop();
   });
 
   it("allows transaction lookup while rejecting ambiguous RPC fields", () => {

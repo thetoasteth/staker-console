@@ -2,6 +2,7 @@ import { Box, Button, Paper, Typography } from "@mui/material";
 import CssBaseline from "@mui/material/CssBaseline";
 import { Fragment, useEffect, useState } from "react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
+import type { Address } from "viem";
 import { useChainId, useConnection } from "wagmi";
 import "@/index.css";
 
@@ -38,6 +39,16 @@ function AppContent() {
   const canTransact = isConnected && canTransactWith(address, filter);
   const select = (value: Filter) =>
     setWatch(canTransactWith(address, value) ? undefined : value);
+  const switchOfflineSigner =
+    connector?.id === "offline"
+      ? (nextAddress: Address) => {
+          if (address?.toLowerCase() !== nextAddress.toLowerCase()) {
+            connector.onAccountsChanged([nextAddress]);
+            void saveOfflineAddress(nextAddress);
+          }
+          setWatch(undefined);
+        }
+      : undefined;
   const configuredChain = useChainId();
   const supported =
     chainId === configuredChain && networks.some((n) => n.id === chainId);
@@ -84,7 +95,7 @@ function AppContent() {
     <Box id="root" className="flex h-dvh overflow-hidden">
       <Sidebar canTransact={canTransact} />
       <Box className="flex h-full grow flex-col justify-between overflow-hidden">
-        <Header />
+        <Header onSwitchOfflineSigner={switchOfflineSigner} />
         <ScrollToTop>
           <Box className="flex h-full flex-col">
             <Box className="flex grow justify-center bg-[#171717]">
@@ -99,7 +110,14 @@ function AppContent() {
                   <SelectedValidatorProvider
                     key={`${connector?.uid}:${chainId}:${address}:${filter}`}
                   >
-                    <Routes view={{ filter, select, canTransact }} />
+                    <Routes
+                      view={{
+                        filter,
+                        select,
+                        canTransact,
+                        switchOfflineSigner,
+                      }}
+                    />
                   </SelectedValidatorProvider>
                 )}
               </Box>

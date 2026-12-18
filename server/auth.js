@@ -163,13 +163,17 @@ export function renderLoginPage({ error = "", nextPath = "/" } = {}) {
         color: #fca5a5;
         font-size: 0.875rem;
       }
+      .field {
+        margin-bottom: 14px;
+      }
       label {
         display: block;
-        margin-bottom: 8px;
+        margin-bottom: 6px;
         font-size: 0.85rem;
         font-weight: 500;
         color: #d1d5db;
       }
+      input[type="text"],
       input[type="password"] {
         width: 100%;
         padding: 11px 14px;
@@ -180,12 +184,13 @@ export function renderLoginPage({ error = "", nextPath = "/" } = {}) {
         font-size: 0.95rem;
         outline: none;
       }
+      input[type="text"]:focus,
       input[type="password"]:focus {
         border-color: #627eea;
         box-shadow: 0 0 0 3px rgba(98, 126, 234, 0.25);
       }
       button {
-        margin-top: 16px;
+        margin-top: 2px;
         width: 100%;
         padding: 11px 16px;
         border: none;
@@ -214,16 +219,30 @@ export function renderLoginPage({ error = "", nextPath = "/" } = {}) {
       ${errorMessage ? `<div class="error" role="alert">${escapeHtml(errorMessage)}</div>` : ""}
       <form method="POST" action="/auth/login">
         <input type="hidden" name="next" value="${escapeHtml(safeNext)}" />
-        <label for="password">Password</label>
-        <input
-          id="password"
-          name="password"
-          type="password"
-          autocomplete="current-password"
-          placeholder="Console password"
-          required
-          autofocus
-        />
+        <div class="field">
+          <label for="username">Username</label>
+          <input
+            id="username"
+            name="username"
+            type="text"
+            value="staker"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+          />
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Console password"
+            required
+            autofocus
+          />
+        </div>
         <button type="submit">Unlock</button>
       </form>
     </main>

@@ -6,6 +6,9 @@ const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 // Leave capacity for balance, session and other requests under the proxy's
 // 32 concurrent request limit when the combined dashboard refreshes.
 const MAX_WALLETS = 20;
+const MAX_LABEL_LENGTH = 24;
+// Keep wallets saved by older versions intact until their labels are edited.
+const LEGACY_MAX_LABEL_LENGTH = 48;
 
 const DEFAULT_STATE = Object.freeze({
   offlineAddress: null,
@@ -13,9 +16,9 @@ const DEFAULT_STATE = Object.freeze({
   updatedAt: null,
 });
 
-function validWallet(wallet) {
+function validWallet(wallet, maxLabelLength) {
   return isValidEthAddress(wallet?.address) && typeof wallet.label === "string" &&
-    wallet.label.length <= 48 && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(wallet.label);
+    wallet.label.length <= maxLabelLength && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(wallet.label);
 }
 
 export function isValidEthAddress(value) {
@@ -45,7 +48,9 @@ export function createStateStore({ dataDir } = {}) {
         : null;
       const updatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : null;
       const wallets = Array.isArray(parsed.wallets)
-        ? parsed.wallets.filter(validWallet).map(({ address, label }) => ({ address, label }))
+        ? parsed.wallets
+            .filter(wallet => validWallet(wallet, LEGACY_MAX_LABEL_LENGTH))
+            .map(({ address, label }) => ({ address, label }))
         : [];
       return { offlineAddress, wallets, updatedAt };
     } catch {
@@ -64,8 +69,8 @@ export function createStateStore({ dataDir } = {}) {
       if ("saveWallet" in patch || "removeWallet" in patch) {
         const save = "saveWallet" in patch;
         const address = save ? patch.saveWallet?.address : patch.removeWallet;
-        if (!isValidEthAddress(address) || (save && (!validWallet(patch.saveWallet) || "removeWallet" in patch))) {
-          throw Object.assign(new Error("Enter a valid address and a label of up to 48 characters."), { statusCode: 400 });
+        if (!isValidEthAddress(address) || (save && (!validWallet(patch.saveWallet, MAX_LABEL_LENGTH) || "removeWallet" in patch))) {
+          throw Object.assign(new Error(`Enter a valid address and a label of up to ${MAX_LABEL_LENGTH} characters.`), { statusCode: 400 });
         }
         const wallets = [...current.wallets];
         const index = wallets.findIndex(w => w.address.toLowerCase() === address.toLowerCase());

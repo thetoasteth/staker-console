@@ -4,6 +4,9 @@ import { sessionFetch } from "@/session";
 
 const SESSION_STORAGE_KEY = "offline-address";
 
+export const OFFLINE_SIGNER_TOOLTIP =
+  "No browser wallet is connected. Balances and validators are live from your node; transactions are prepared unsigned for you to sign externally and broadcast.";
+
 export const loadOfflineAddress = async (): Promise<
   `0x${string}` | undefined
 > => {

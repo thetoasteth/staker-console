@@ -1,14 +1,5 @@
-import {
-  AccountBalanceWallet as WalletIcon,
-  Close,
-} from "@mui/icons-material";
-import {
-  Alert,
-  Box,
-  Button,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { AccountBalanceWallet as WalletIcon, Close } from "@mui/icons-material";
+import { Alert, Box, Button, IconButton, Typography } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { useChainId, useConnect, useConnectors, type Connector } from "wagmi";
 
@@ -168,7 +159,7 @@ export const ConnectWallet = () => {
             className="cursor-pointer text-sm"
             onClick={() => setShowOfflineConnect(true)}
           >
-            or specify an address for offline wallets
+            or specify an address for an offline signer
           </Typography>
         </Box>
       </Box>
@@ -230,8 +221,8 @@ export const ConnectWallet = () => {
           ) : (
             <Typography className="text-sm text-gray-300">
               No local browser wallet extension was detected. Install a browser
-              wallet (such as Rabby, Frame, or MetaMask) or connect an offline
-              wallet address below.
+              wallet (such as Rabby, Frame, or MetaMask) or use an offline
+              signer address below.
             </Typography>
           )}
 
@@ -245,7 +236,7 @@ export const ConnectWallet = () => {
                 setShowOfflineConnect(true);
               }}
             >
-              Use Offline Wallet Address
+              Use Offline Signer Address
             </Button>
           </Box>
         </Box>

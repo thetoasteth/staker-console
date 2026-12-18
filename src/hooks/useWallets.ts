@@ -10,6 +10,7 @@ export type WalletView = {
   filter: Filter;
   select: (filter: Filter) => void;
   canTransact: boolean;
+  switchOfflineSigner?: (address: Address) => void;
 };
 
 export function canTransactWith(address: Address | undefined, filter: Filter) {

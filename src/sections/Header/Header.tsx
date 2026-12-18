@@ -4,6 +4,7 @@ import {
   Check,
   ContentCopy,
   ExpandMore,
+  InfoOutlined,
   LockOutlined,
   Logout,
 } from "@mui/icons-material";
@@ -18,7 +19,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import React, { useEffect, useState } from "react";
-import { BaseError } from "viem";
+import { BaseError, type Address } from "viem";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 
 import { PocketsEditionBadge } from "@/components/PocketsBrand";
@@ -26,15 +27,54 @@ import { Network } from "@/config/networks";
 import { runtimeConfig } from "@/config/runtimeConfig";
 import { networks } from "@/config/wagmi";
 import { useConnectedBalance } from "@/hooks/useConnectedBalance";
+import { useWallets, walletOptions } from "@/hooks/useWallets";
 import { lockConsole } from "@/session";
+import { OFFLINE_SIGNER_TOOLTIP } from "@/utils/offlineState";
 
 const shortenAddress = (addr: string): string =>
   `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
-const Header: React.FC = () => {
+// Key this item by address so a pending clipboard write can only confirm its own wallet.
+function CopyAddressMenuItem({
+  address,
+  ...props
+}: { address: Address } & React.ComponentProps<typeof MenuItem>) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+
+  const handleCopyAddress = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <MenuItem {...props} onClick={handleCopyAddress}>
+      <ListItemIcon>
+        {copied ? <Check fontSize="small" /> : <ContentCopy fontSize="small" />}
+      </ListItemIcon>
+      <ListItemText>{copied ? "Copied!" : "Copy Address"}</ListItemText>
+    </MenuItem>
+  );
+}
+
+type HeaderProps = {
+  onSwitchOfflineSigner?: (address: Address) => void;
+};
+
+const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   const { address, chainId, connector, isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
   const { mutate: disconnect } = useDisconnect();
+  const { data: saved = [] } = useWallets(isConnected);
   const {
     balance,
     isLoading: balanceLoading,
@@ -46,7 +86,6 @@ const Header: React.FC = () => {
     useState<null | HTMLElement>(null);
   const [accountMenuAnchor, setAccountMenuAnchor] =
     useState<null | HTMLElement>(null);
-  const [copied, setCopied] = useState<boolean>(false);
 
   // Checks if the network has changed and will redirect the user to a domain-specific URL if
   // provided via env. We also have to check this network isn't selected on app initialization
@@ -77,6 +116,12 @@ const Header: React.FC = () => {
   const activeNetwork = networks.find((n) => n.id === chainId);
   const activeNetworkLabel = activeNetwork?.name ?? `Chain ${chainId ?? ""}`;
   const isOfflineWallet = connector?.id === "offline";
+  const activeLabel = address
+    ? saved.find((w) => w.address.toLowerCase() === address.toLowerCase())
+        ?.label
+    : undefined;
+  const signerOptions =
+    isOfflineWallet && address ? walletOptions(saved, address, address) : [];
 
   const handleSelectNetwork = (targetChainId: number) => {
     setNetworkMenuAnchor(null);
@@ -85,22 +130,14 @@ const Header: React.FC = () => {
     }
   };
 
-  const handleCopyAddress = async () => {
-    if (!address) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Ignore clipboard permission errors
-    }
-  };
-
   const handleDisconnect = () => {
     setAccountMenuAnchor(null);
     disconnect();
+  };
+
+  const handleSwitchOfflineSigner = (nextAddress: Address) => {
+    setAccountMenuAnchor(null);
+    onSwitchOfflineSigner?.(nextAddress);
   };
 
   const formattedBalance = balanceError
@@ -110,14 +147,23 @@ const Header: React.FC = () => {
       : `${balance.decimalPlaces(4).toString()} ETH`;
 
   return (
-    <Box className="flex h-16 items-center justify-between border-b border-divider bg-[#171717] px-3">
-      <Box className="flex items-center gap-3.5">
+    <Box className="flex h-16 items-center justify-between border-b border-divider bg-[#171717] px-1 sm:px-3">
+      <Box
+        className={
+          isConnected
+            ? "hidden items-center gap-3.5 md:flex"
+            : "flex items-center gap-3.5"
+        }
+      >
         <Typography variant="h6" className="font-thin">
           Staker Console
         </Typography>
-        <PocketsEditionBadge size="xs" />
+        <PocketsEditionBadge
+          size="xs"
+          className={isConnected ? "max-xl:hidden" : "max-sm:hidden"}
+        />
       </Box>
-      <Box className="flex items-center gap-3">
+      <Box className="flex min-w-0 grow items-center justify-end gap-1 sm:gap-3">
         {isConnected && (
           <>
             <Button
@@ -160,30 +206,92 @@ const Header: React.FC = () => {
 
             {address && (
               <>
-                <Button
-                  variant="outlined"
-                  color="primary"
-                  size="small"
-                  endIcon={<ExpandMore />}
-                  onClick={(e) => setAccountMenuAnchor(e.currentTarget)}
-                  sx={{ textTransform: "none" }}
+                <Tooltip
+                  arrow
+                  describeChild
+                  disableInteractive
+                  title={
+                    activeLabel || isOfflineWallet ? (
+                      <>
+                        {activeLabel && (
+                          <span className="block break-words font-semibold">
+                            {activeLabel}
+                          </span>
+                        )}
+                        {isOfflineWallet && OFFLINE_SIGNER_TOOLTIP}
+                      </>
+                    ) : (
+                      ""
+                    )
+                  }
+                  disableHoverListener={Boolean(accountMenuAnchor)}
+                  disableFocusListener={Boolean(accountMenuAnchor)}
                 >
-                  <Box className="flex items-center gap-2">
-                    <span>{formattedBalance}</span>
-                    <span className="opacity-50">|</span>
-                    <span>{shortenAddress(address)}</span>
-                    {isOfflineWallet && (
-                      <span className="rounded bg-[#333333] px-1.5 py-0.5 text-xs">
-                        Offline
+                  <Button
+                    variant="outlined"
+                    color={isOfflineWallet ? "secondary" : "primary"}
+                    size="small"
+                    endIcon={<ExpandMore />}
+                    onClick={(e) => setAccountMenuAnchor(e.currentTarget)}
+                    sx={{
+                      textTransform: "none",
+                      ...(isOfflineWallet && {
+                        borderColor: "rgba(255,255,255,0.28)",
+                        color: "text.primary",
+                        "&:hover": {
+                          borderColor: "rgba(255,255,255,0.5)",
+                        },
+                      }),
+                    }}
+                  >
+                    <Box className="flex items-center gap-2">
+                      <span className="hidden md:inline">
+                        {formattedBalance}
                       </span>
-                    )}
-                  </Box>
-                </Button>
+                      <span className="hidden opacity-50 md:inline">|</span>
+                      {activeLabel && (
+                        <>
+                          <span className="hidden max-w-[140px] truncate lg:block">
+                            {activeLabel}
+                          </span>
+                          <span className="hidden opacity-50 lg:inline">·</span>
+                        </>
+                      )}
+                      <span>{shortenAddress(address)}</span>
+                      {isOfflineWallet && (
+                        <span className="hidden items-center gap-1 rounded bg-[#333333] px-1.5 py-0.5 text-xs text-secondaryText sm:inline-flex">
+                          Offline signer
+                          <InfoOutlined sx={{ fontSize: 13 }} />
+                        </span>
+                      )}
+                    </Box>
+                  </Button>
+                </Tooltip>
                 <Menu
                   anchorEl={accountMenuAnchor}
                   open={Boolean(accountMenuAnchor)}
                   onClose={() => setAccountMenuAnchor(null)}
                 >
+                  <Typography variant="body2" className="px-4 py-2 md:hidden">
+                    {formattedBalance}
+                  </Typography>
+                  {isOfflineWallet && (
+                    <Box className="max-w-xs px-4 py-2">
+                      <Typography
+                        variant="caption"
+                        className="block font-medium text-white"
+                      >
+                        Offline signer
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        className="block text-secondaryText"
+                      >
+                        {OFFLINE_SIGNER_TOOLTIP}
+                      </Typography>
+                    </Box>
+                  )}
+                  {isOfflineWallet && <Divider />}
                   {balanceError && (
                     <Typography
                       role="alert"
@@ -196,24 +304,60 @@ const Header: React.FC = () => {
                         : "Unable to load the wallet balance."}
                     </Typography>
                   )}
-                  <MenuItem onClick={handleCopyAddress}>
-                    <ListItemIcon>
-                      {copied ? (
-                        <Check fontSize="small" />
-                      ) : (
-                        <ContentCopy fontSize="small" />
-                      )}
-                    </ListItemIcon>
-                    <ListItemText>
-                      {copied ? "Copied!" : "Copy Address"}
-                    </ListItemText>
-                  </MenuItem>
+                  {isOfflineWallet &&
+                    signerOptions.length > 1 &&
+                    onSwitchOfflineSigner && [
+                      <Typography
+                        key="offline-signer-heading"
+                        variant="caption"
+                        className="block px-4 pb-1 pt-2 uppercase tracking-wider text-secondaryText"
+                      >
+                        Switch offline signer
+                      </Typography>,
+                      ...signerOptions.map((wallet) => {
+                        const isActive =
+                          wallet.address.toLowerCase() ===
+                          address.toLowerCase();
+                        return (
+                          <MenuItem
+                            key={wallet.address}
+                            selected={isActive}
+                            title={wallet.address}
+                            onClick={() =>
+                              handleSwitchOfflineSigner(wallet.address)
+                            }
+                          >
+                            <ListItemIcon>
+                              {isActive ? (
+                                <Check fontSize="small" color="primary" />
+                              ) : (
+                                <Box className="w-5" />
+                              )}
+                            </ListItemIcon>
+                            <ListItemText
+                              primary={
+                                wallet.label || shortenAddress(wallet.address)
+                              }
+                              secondary={
+                                wallet.label
+                                  ? shortenAddress(wallet.address)
+                                  : undefined
+                              }
+                            />
+                          </MenuItem>
+                        );
+                      }),
+                      <Divider key="offline-signer-divider" />,
+                    ]}
+                  <CopyAddressMenuItem key={address} address={address} />
                   <Divider />
                   <MenuItem onClick={handleDisconnect}>
                     <ListItemIcon>
                       <Logout fontSize="small" />
                     </ListItemIcon>
-                    <ListItemText>Disconnect</ListItemText>
+                    <ListItemText>
+                      {isOfflineWallet ? "Exit offline signer" : "Disconnect"}
+                    </ListItemText>
                   </MenuItem>
                 </Menu>
               </>
@@ -224,6 +368,7 @@ const Header: React.FC = () => {
           <IconButton
             size="small"
             color="inherit"
+            className="shrink-0"
             aria-label="Lock console"
             onClick={lockConsole}
           >

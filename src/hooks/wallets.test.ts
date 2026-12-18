@@ -107,6 +107,19 @@ describe("wallet scope", () => {
     expect(await provider.request({ method: "eth_accounts" })).toEqual([other]);
     connector.onAccountsChanged(["bad"]);
     expect(await connector.getAccounts()).toEqual([other]);
+    expect(
+      walletOptions(
+        [
+          { address: first, label: "Primary" },
+          { address: other, label: "Secondary" },
+        ],
+        other,
+        other,
+      ),
+    ).toEqual([
+      { address: other, label: "Secondary" },
+      { address: first, label: "Primary" },
+    ]);
     await disconnect(config);
   });
 

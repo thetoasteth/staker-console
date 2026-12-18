@@ -1,9 +1,82 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants as fsConstants } from "node:fs";
+import { accessSync, constants as fsConstants, readFileSync } from "node:fs";
 
 const MIN_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 const STOP_TIMEOUT_MS = 5_000;
+const MIB = 1024 * 1024;
+const MIN_NODE_HEADROOM_BYTES = 256 * MIB;
+const MIN_GO_MEM_LIMIT_BYTES = 128 * MIB;
+const MAX_CGROUP_LIMIT_BYTES = 1024 * 1024 * 1024 * 1024;
+const SECONDARY_NETWORK_MAX_BYTES = 512 * MIB;
+
+const DEFAULT_CGROUP_MEMORY_PATHS = [
+  "/sys/fs/cgroup/memory.max",
+  "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+];
+
+/**
+ * Reads the container cgroup memory limit in bytes, or returns null when
+ * running without a finite cgroup cap.
+ */
+export function readCgroupMemoryLimit(paths = DEFAULT_CGROUP_MEMORY_PATHS) {
+  for (const filePath of paths) {
+    let raw;
+    try {
+      raw = readFileSync(filePath, "utf8").trim();
+    } catch {
+      continue;
+    }
+    if (!raw || raw === "max" || !/^\d+$/.test(raw)) {
+      return null;
+    }
+    const bytes = Number(raw);
+    if (
+      !Number.isSafeInteger(bytes) ||
+      bytes <= 0 ||
+      bytes >= MAX_CGROUP_LIMIT_BYTES
+    ) {
+      return null;
+    }
+    return bytes;
+  }
+  return null;
+}
+
+/**
+ * Computes a soft Go GOMEMLIMIT value (e.g. "3276MiB") from a container cgroup
+ * memory limit, reserving headroom for the Node server and OS overhead.
+ */
+export function computeGoMemLimit(cgroupBytes, { key, networkKeys = [key] } = {}) {
+  if (!Number.isSafeInteger(cgroupBytes) || cgroupBytes <= 0) {
+    return "";
+  }
+  const headroom = Math.max(MIN_NODE_HEADROOM_BYTES, Math.floor(cgroupBytes * 0.2));
+  const available = cgroupBytes - headroom;
+  if (available < MIN_GO_MEM_LIMIT_BYTES) {
+    return "";
+  }
+
+  let budget = available;
+  const count = networkKeys.length;
+  if (count > 1) {
+    if (networkKeys.includes("mainnet") && count === 2) {
+      const secondaryBudget = Math.min(
+        SECONDARY_NETWORK_MAX_BYTES,
+        Math.floor(available * 0.2),
+      );
+      budget = key === "mainnet" ? available - secondaryBudget : secondaryBudget;
+    } else {
+      budget = Math.floor(available / count);
+    }
+  }
+
+  const mib = Math.floor(budget / MIB);
+  if (mib < MIN_GO_MEM_LIMIT_BYTES / MIB) {
+    return "";
+  }
+  return `${mib}MiB`;
+}
 
 export function redactEndpoints(text) {
   return text.replace(/https?:\/\/[^\s"]+/gi, "[redacted endpoint]");
@@ -80,12 +153,15 @@ export function createDepositBackendManager({
   binaryPath,
   networks = [],
   spawnImpl = spawn,
+  readMemoryLimit = readCgroupMemoryLimit,
   log = console.log,
   logError = console.error,
 } = {}) {
   const entries = new Map();
   let stopping = false;
   let started = false;
+  const networkKeys = networks.map((net) => net.key);
+  const cgroupBytes = typeof readMemoryLimit === "function" ? readMemoryLimit() : null;
 
   for (const net of networks) {
     entries.set(net.key, {
@@ -93,6 +169,7 @@ export function createDepositBackendManager({
       port: net.port,
       beaconUrls: net.beaconUrls,
       refreshInterval: net.refreshInterval,
+      goMemLimit: computeGoMemLimit(cgroupBytes, { key: net.key, networkKeys }),
       child: null,
       state: "disabled",
       restarts: 0,
@@ -113,9 +190,13 @@ export function createDepositBackendManager({
     }
 
     entry.state = "running";
+    const childEnv = { PATH: process.env.PATH };
+    if (entry.goMemLimit) {
+      childEnv.GOMEMLIMIT = entry.goMemLimit;
+    }
     const child = spawnImpl(binaryPath, args, {
       // Do not pass console authentication or unrelated node secrets to Go.
-      env: { PATH: process.env.PATH },
+      env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
     entry.child = child;
@@ -150,7 +231,7 @@ export function createDepositBackendManager({
       entry.lastFailure = `Last backend exit: ${signal || "code " + code}.`;
       if (signal === "SIGKILL") {
         entry.lastFailure += " Check the Pocket memory limit" +
-          (entry.key === "mainnet" ? " (at least 2 GiB for Mainnet)." : ".");
+          (entry.key === "mainnet" ? " (at least 4 GiB for Mainnet)." : ".");
       }
       logError(`${prefix} ${entry.lastFailure} Restarting.`);
       scheduleRestart(entry);
@@ -189,8 +270,9 @@ export function createDepositBackendManager({
     }
 
     for (const entry of entries.values()) {
+      const limitNote = entry.goMemLimit ? `, GOMEMLIMIT=${entry.goMemLimit}` : "";
       log(
-        `[deposit-backend:${entry.key}] starting on 127.0.0.1:${entry.port} (${entry.beaconUrls.length} beacon endpoint${entry.beaconUrls.length === 1 ? "" : "s"})`,
+        `[deposit-backend:${entry.key}] starting on 127.0.0.1:${entry.port} (${entry.beaconUrls.length} beacon endpoint${entry.beaconUrls.length === 1 ? "" : "s"}${limitNote})`,
       );
       launchEntry(entry);
     }

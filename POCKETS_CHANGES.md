@@ -16,3 +16,7 @@
 - Add labeled wallets and a combined dashboard, report upstream failures and document Mainnet memory needs
 - Add Pockets Edition badge next to the Staker Console header title
 - Sync upstream epoch-aware fork version check for builder support
+- Derive Go GOMEMLIMIT from container cgroup memory limit and raise Mainnet memory guidance to 4 GiB
+- Add prefilled staker username field to login form for password manager compatibility
+- Clarify offline signer UI with tooltip, neutral header styling, and saved-address switcher
+- Limit wallet label edits to 24 characters and fix header layout and copy feedback
