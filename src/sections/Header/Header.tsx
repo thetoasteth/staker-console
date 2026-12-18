@@ -84,8 +84,12 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   const [loaded, setLoaded] = useState<boolean>(false);
   const [networkMenuAnchor, setNetworkMenuAnchor] =
     useState<null | HTMLElement>(null);
-  const [accountMenuAnchor, setAccountMenuAnchor] =
-    useState<null | HTMLElement>(null);
+  // A delayed tooltip event must never replace or dismiss the open wallet menu.
+  const [accountOverlay, setAccountOverlay] = useState<
+    "tooltip" | HTMLElement | null
+  >(null);
+  const accountMenuAnchor =
+    accountOverlay === "tooltip" ? null : accountOverlay;
 
   // Checks if the network has changed and will redirect the user to a domain-specific URL if
   // provided via env. We also have to check this network isn't selected on app initialization
@@ -114,7 +118,10 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   }, [chainId, loaded]);
 
   const activeNetwork = networks.find((n) => n.id === chainId);
-  const activeNetworkLabel = activeNetwork?.name ?? `Chain ${chainId ?? ""}`;
+  const activeNetworkLabel =
+    networks.length === 1 && activeNetwork?.id === Network.Mainnet
+      ? "Ethereum only"
+      : (activeNetwork?.name ?? `Chain ${chainId ?? ""}`);
   const isOfflineWallet = connector?.id === "offline";
   const activeLabel = address
     ? saved.find((w) => w.address.toLowerCase() === address.toLowerCase())
@@ -131,12 +138,12 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
   };
 
   const handleDisconnect = () => {
-    setAccountMenuAnchor(null);
+    setAccountOverlay(null);
     disconnect();
   };
 
   const handleSwitchOfflineSigner = (nextAddress: Address) => {
-    setAccountMenuAnchor(null);
+    setAccountOverlay(null);
     onSwitchOfflineSigner?.(nextAddress);
   };
 
@@ -155,7 +162,7 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
             : "flex items-center gap-3.5"
         }
       >
-        <Typography variant="h6" className="font-thin">
+        <Typography variant="h6" className="font-thin max-lg:text-base">
           Staker Console
         </Typography>
         <PocketsEditionBadge
@@ -163,7 +170,7 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
           className={isConnected ? "max-xl:hidden" : "max-sm:hidden"}
         />
       </Box>
-      <Box className="flex min-w-0 grow items-center justify-end gap-1 sm:gap-3">
+      <Box className="flex grow items-center justify-end gap-1 sm:gap-2 lg:gap-3 max-sm:[&>button]:px-1 max-sm:[&>button]:text-xs">
         {isConnected && (
           <>
             <Button
@@ -224,15 +231,25 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
                       ""
                     )
                   }
-                  disableHoverListener={Boolean(accountMenuAnchor)}
-                  disableFocusListener={Boolean(accountMenuAnchor)}
+                  open={accountOverlay === "tooltip"}
+                  onOpen={() =>
+                    setAccountOverlay((current) => current ?? "tooltip")
+                  }
+                  onClose={() =>
+                    setAccountOverlay((current) =>
+                      current === "tooltip" ? null : current,
+                    )
+                  }
+                  slotProps={{
+                    transition: { timeout: { enter: 150, exit: 0 } },
+                  }}
                 >
                   <Button
                     variant="outlined"
                     color={isOfflineWallet ? "secondary" : "primary"}
                     size="small"
                     endIcon={<ExpandMore />}
-                    onClick={(e) => setAccountMenuAnchor(e.currentTarget)}
+                    onClick={(e) => setAccountOverlay(e.currentTarget)}
                     sx={{
                       textTransform: "none",
                       ...(isOfflineWallet && {
@@ -244,7 +261,7 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
                       }),
                     }}
                   >
-                    <Box className="flex items-center gap-2">
+                    <Box className="flex items-center gap-2 whitespace-nowrap">
                       <span className="hidden md:inline">
                         {formattedBalance}
                       </span>
@@ -270,7 +287,7 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
                 <Menu
                   anchorEl={accountMenuAnchor}
                   open={Boolean(accountMenuAnchor)}
-                  onClose={() => setAccountMenuAnchor(null)}
+                  onClose={() => setAccountOverlay(null)}
                 >
                   <Typography variant="body2" className="px-4 py-2 md:hidden">
                     {formattedBalance}

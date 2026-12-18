@@ -20,3 +20,4 @@
 - Add prefilled staker username field to login form for password manager compatibility
 - Clarify offline signer UI with tooltip, neutral header styling, and saved-address switcher
 - Limit wallet label edits to 24 characters and fix header layout and copy feedback
+- Keep the wallet menu clear of tooltips and label Ethereum-only installations
