@@ -23,13 +23,7 @@ Install [Pockets](https://github.com/runpockets/pockets), then add this Pocket u
   pockets link .
   ```
 
-For a new installation, set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the [runtime variables](#runtime--configuration) for each network before clicking **Build & start**.
-
-### Upgrading from a single container
-
-1. In **Data & Backups**, make a backup of the existing Pocket and confirm it completed. The managed `data` volume contains `/data/state.json` with your saved addresses, labels and offline signer preference.
-2. Use **Update** on the existing Pocket with a Pockets release that supports `v1alpha2` Compose apps. Keeping the same project and volume name lets the console reuse its data. A fresh installation gets a separate volume. If the upgrade option is unavailable, keep the existing installation and backup while you check Pockets compatibility.
-3. Verify your installed runtime variables, unlock the updated console and check **Manage wallets** and the active signer. Allow time for the configured backend to index before checking validator counts.
+Set `CONSOLE_PASSWORD` to a unique random secret of at least 8 characters and configure the [runtime variables](#runtime--configuration) for each network before clicking **Build & start**.
 
 ### Memory and beacon node requirements
 
@@ -62,16 +56,16 @@ Keep the published port on loopback. Use a dedicated hostname and HTTPS for netw
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `CONSOLE_PASSWORD` | Yes | Random password of at least 8 characters to unlock the console. |
-| `MAINNET_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-mainnet`. Supports comma-separated fallback URLs. |
-| `MAINNET_BEACON_API_KEY` | No | Optional `X-API-Key` header sent to your Mainnet Beacon Node. |
-| `MAINNET_RPC_URL` | Required for offline signing | Local/self-hosted Mainnet Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/mainnet`. |
-| `HOODI_BEACON_URL` | One network required (or `VITE_*_API_URL`) | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-hoodi`. Supports comma-separated fallback URLs. |
-| `HOODI_BEACON_API_KEY` | No | Optional `X-API-Key` header sent to your Hoodi Beacon Node. |
-| `HOODI_RPC_URL` | Required for offline signing | Local/self-hosted Hoodi Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/hoodi`. |
-| `VITE_MAINNET_API_URL` | No | Optional override for an external self-hosted Mainnet `deposit-backend` URL (leaves `deposit-backend-mainnet` idle). |
-| `VITE_HOODI_API_URL` | No | Optional override for an external self-hosted Hoodi `deposit-backend` URL (leaves `deposit-backend-hoodi` idle). |
-| `VITE_MAINNET_APP_URL` | No | Optional URL when Mainnet runs on a separate host/domain. |
-| `VITE_HOODI_APP_URL` | No | Optional URL when Hoodi runs on a separate host/domain. |
+| `MAINNET_BEACON_URL` | Optional (Mainnet and/or Hoodi) | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-mainnet`. Supports comma-separated fallback URLs. |
+| `MAINNET_BEACON_API_KEY` | Optional | `X-API-Key` header sent to your Mainnet Beacon Node. |
+| `MAINNET_RPC_URL` | Optional (offline signing) | Local/self-hosted Mainnet Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/mainnet`. |
+| `HOODI_BEACON_URL` | Optional (Mainnet and/or Hoodi) | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-hoodi`. Supports comma-separated fallback URLs. |
+| `HOODI_BEACON_API_KEY` | Optional | `X-API-Key` header sent to your Hoodi Beacon Node. |
+| `HOODI_RPC_URL` | Optional (offline signing) | Local/self-hosted Hoodi Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/hoodi`. |
+| `VITE_MAINNET_API_URL` | Optional | Override for an external self-hosted Mainnet `deposit-backend` URL (leaves `deposit-backend-mainnet` idle). |
+| `VITE_HOODI_API_URL` | Optional | Override for an external self-hosted Hoodi `deposit-backend` URL (leaves `deposit-backend-hoodi` idle). |
+| `VITE_MAINNET_APP_URL` | Optional | URL when Mainnet runs on a separate host/domain. |
+| `VITE_HOODI_APP_URL` | Optional | URL when Hoodi runs on a separate host/domain. |
 
 ## Monitor multiple wallets
 

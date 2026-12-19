@@ -28,3 +28,5 @@
 - Keep network badge label as Ethereum and add per-address copy buttons in offline signer menu
 - Fix Compose builds, backend startup and log redaction, empty builder lists and wallet copy failures
 - Hide the duplicate Copy Address action when offline signer rows have copy buttons
+- Remove single-container upgrade instructions from READMEs
+- Clarify that Hoodi and Mainnet network variables are individually optional in POCKETS_README.md

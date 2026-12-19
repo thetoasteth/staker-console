@@ -28,8 +28,6 @@ Compared to upstream `ethstaker/staker-console` (a static SPA using Reown/Wallet
 
 ## Run in Pockets
 
-For an existing installation, [back up and update the same Pocket](./POCKETS_README.md#upgrading-from-a-single-container) to retain saved wallets.
-
 1. Install [Pockets](https://github.com/runpockets/pockets).
 2. Add this Pocket via **New pocket → GitHub** and select the `pockets` branch of `thetoasteth/staker-console`. Alternatively, run `pockets link .` from a local checkout of that branch.
 3. Set `CONSOLE_PASSWORD` under **Runtime variables** to a unique random password of at least 8 characters.
