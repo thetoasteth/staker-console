@@ -333,9 +333,8 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
                         : "Unable to load the wallet balance."}
                     </Typography>
                   )}
-                  {isOfflineWallet &&
-                    signerOptions.length > 1 &&
-                    onSwitchOfflineSigner && [
+                  {signerOptions.length > 1 && onSwitchOfflineSigner ? (
+                    [
                       <Typography
                         key="offline-signer-heading"
                         variant="caption"
@@ -381,13 +380,14 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
                           </MenuItem>
                         );
                       }),
-                      <Divider key="offline-signer-divider" />,
-                    ]}
-                  <CopyAddressMenuItem
-                    key={address}
-                    address={address}
-                    onCopyFailed={showManualCopy}
-                  />
+                    ]
+                  ) : (
+                    <CopyAddressMenuItem
+                      key={address}
+                      address={address}
+                      onCopyFailed={showManualCopy}
+                    />
+                  )}
                   <Divider />
                   <MenuItem onClick={handleDisconnect}>
                     <ListItemIcon>

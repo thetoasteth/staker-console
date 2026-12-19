@@ -27,3 +27,4 @@
 - Separate deposit-backend into v1alpha2 Compose services using official GHCR v1.0.0 image
 - Keep network badge label as Ethereum and add per-address copy buttons in offline signer menu
 - Fix Compose builds, backend startup and log redaction, empty builder lists and wallet copy failures
+- Hide the duplicate Copy Address action when offline signer rows have copy buttons
