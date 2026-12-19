@@ -35,9 +35,10 @@ export const OfflineConnectModal = ({
     }
   }, [open, initialAddress]);
 
+  const trimmedAddress = address.trim();
   const validAddress = useMemo(() => {
-    return isAddress(address);
-  }, [address]);
+    return isAddress(trimmedAddress);
+  }, [trimmedAddress]);
 
   return (
     <BaseDialog open={open} onClose={() => onClose(undefined)}>
@@ -123,7 +124,7 @@ export const OfflineConnectModal = ({
               color="primary"
               variant="contained"
               disabled={!validAddress}
-              onClick={() => onClose(address as `0x${string}`)}
+              onClick={() => onClose(trimmedAddress as `0x${string}`)}
             >
               {initialAddress ? "Continue" : "Submit"}
             </Button>

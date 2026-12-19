@@ -4,20 +4,35 @@ import { sessionFetch } from "@/session";
 
 const SESSION_STORAGE_KEY = "offline-address";
 
+let writeQueue: Promise<void> = Promise.resolve();
+let stateVersion = 0;
+
 export const OFFLINE_SIGNER_TOOLTIP =
   "No browser wallet is connected. Balances and validators are live from your node; transactions are prepared unsigned for you to sign externally and broadcast.";
 
 export const loadOfflineAddress = async (): Promise<
   `0x${string}` | undefined
 > => {
+  const startVersion = stateVersion;
+  await writeQueue;
+  if (stateVersion !== startVersion) {
+    return undefined;
+  }
+
   try {
     const response = await sessionFetch("/api/state", {
       method: "GET",
       cache: "no-store",
       headers: { Accept: "application/json" },
     });
+    if (stateVersion !== startVersion) {
+      return undefined;
+    }
     if (response.ok) {
       const data = (await response.json()) as { offlineAddress?: unknown };
+      if (stateVersion !== startVersion) {
+        return undefined;
+      }
       if (
         typeof data.offlineAddress === "string" &&
         isAddress(data.offlineAddress)
@@ -32,6 +47,10 @@ export const loadOfflineAddress = async (): Promise<
     // Fall back to browser sessionStorage when running without the Pocket server.
   }
 
+  if (stateVersion !== startVersion) {
+    return undefined;
+  }
+
   const stored = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
   if (!stored) {
     return undefined;
@@ -43,22 +62,31 @@ export const loadOfflineAddress = async (): Promise<
   return undefined;
 };
 
-export const saveOfflineAddress = async (
+export const saveOfflineAddress = (
   address: `0x${string}` | null,
 ): Promise<void> => {
+  const version = ++stateVersion;
   if (address) {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, address);
   } else {
     window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
   }
 
-  try {
-    await sessionFetch("/api/state", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ offlineAddress: address }),
-    });
-  } catch {
-    // Ignore persistence errors when running standalone under vite dev.
-  }
+  const write = writeQueue.then(async () => {
+    if (version !== stateVersion) {
+      return;
+    }
+    try {
+      await sessionFetch("/api/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offlineAddress: address }),
+      });
+    } catch {
+      // Ignore persistence errors when running standalone under vite dev.
+    }
+  });
+
+  writeQueue = write;
+  return write;
 };

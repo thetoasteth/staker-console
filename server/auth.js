@@ -371,9 +371,45 @@ export function createSessionAuth(password) {
 // A successful password POST is the only time the browser receives this key.
 // Keep it out of redirect URLs, logs and cookies.
 export function renderLoginSuccess(key, next) {
-  return `<!doctype html><html lang="en"><head>
-    <meta charset="utf-8"><title>Unlocking Staker Console</title></head>
-    <body data-key="${escapeHtml(key)}" data-next="${escapeHtml(sanitizeNextPath(next))}">
-    <p>Unlocking the console… Enable JavaScript and browser storage to continue.</p>
-    <script src="/auth/complete.js"></script></body></html>`;
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Unlocking Staker Console</title>
+    <style>
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: #171717;
+        color: #d1d5db;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+        font-size: 0.95rem;
+      }
+      .status {
+        margin: 0;
+        color: #9ca3af;
+      }
+      noscript p {
+        margin: 12px 0 0;
+        color: #fca5a5;
+      }
+    </style>
+  </head>
+  <body data-key="${escapeHtml(key)}" data-next="${escapeHtml(sanitizeNextPath(next))}">
+    <main>
+      <p class="status">Unlocking Staker Console…</p>
+      <noscript><p>Enable JavaScript and browser storage to continue.</p></noscript>
+    </main>
+    <script src="/auth/complete.js"></script>
+  </body>
+</html>`;
 }

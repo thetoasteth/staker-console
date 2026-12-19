@@ -33,7 +33,10 @@ import { networks } from "@/config/wagmi";
 import { useConnectedBalance } from "@/hooks/useConnectedBalance";
 import { useWallets, walletOptions } from "@/hooks/useWallets";
 import { lockConsole } from "@/session";
-import { OFFLINE_SIGNER_TOOLTIP } from "@/utils/offlineState";
+import {
+  OFFLINE_SIGNER_TOOLTIP,
+  saveOfflineAddress,
+} from "@/utils/offlineState";
 
 const shortenAddress = (addr: string): string =>
   `${addr.slice(0, 6)}…${addr.slice(-4)}`;
@@ -182,6 +185,7 @@ const Header: React.FC<HeaderProps> = ({ onSwitchOfflineSigner }) => {
 
   const handleDisconnect = () => {
     setAccountMenuAnchor(null);
+    void saveOfflineAddress(null);
     disconnect();
   };
 

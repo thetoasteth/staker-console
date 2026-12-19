@@ -1,6 +1,6 @@
 import { AccountBalanceWallet as WalletIcon, Close } from "@mui/icons-material";
 import { Alert, Box, Button, IconButton, Typography } from "@mui/material";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useChainId, useConnect, useConnectors, type Connector } from "wagmi";
 
 import { OfflineConnector } from "@/config/OfflineConnector";
@@ -23,6 +23,7 @@ export const ConnectWallet = () => {
   const [previousAddress, setPreviousAddress] = useState<
     `0x${string}` | undefined
   >();
+  const userInteractedRef = useRef(false);
 
   const hasWindowEthereum =
     typeof window !== "undefined" &&
@@ -46,7 +47,7 @@ export const ConnectWallet = () => {
     let active = true;
 
     loadOfflineAddress().then((stored) => {
-      if (active && stored) {
+      if (active && stored && !userInteractedRef.current) {
         setPreviousAddress(stored);
         setShowOfflineConnect(true);
       }
@@ -58,8 +59,15 @@ export const ConnectWallet = () => {
   }, []);
 
   const handleOpenWalletModal = () => {
+    userInteractedRef.current = true;
     resetConnectError();
     setShowWalletModal(true);
+  };
+
+  const handleOpenOfflineConnect = () => {
+    userInteractedRef.current = true;
+    setPreviousAddress(undefined);
+    setShowOfflineConnect(true);
   };
 
   const handleCloseWalletModal = () => {
@@ -80,6 +88,7 @@ export const ConnectWallet = () => {
   };
 
   const onOfflineConnectModalClose = (address: `0x${string}` | undefined) => {
+    userInteractedRef.current = true;
     if (address) {
       connect({
         connector: OfflineConnector({
@@ -157,7 +166,7 @@ export const ConnectWallet = () => {
         <Box className="mt-4">
           <Typography
             className="cursor-pointer text-sm"
-            onClick={() => setShowOfflineConnect(true)}
+            onClick={handleOpenOfflineConnect}
           >
             or specify an address for an offline signer
           </Typography>
@@ -233,7 +242,7 @@ export const ConnectWallet = () => {
               fullWidth
               onClick={() => {
                 handleCloseWalletModal();
-                setShowOfflineConnect(true);
+                handleOpenOfflineConnect();
               }}
             >
               Use Offline Signer Address

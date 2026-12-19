@@ -32,3 +32,5 @@
 - Clarify that Hoodi and Mainnet network variables are individually optional in POCKETS_README.md
 - Restore Yes/No Required column with network note in POCKETS_README.md
 - Mark MAINNET_BEACON_URL and HOODI_BEACON_URL as Optional in POCKETS_README.md
+- Style login unlock handoff page in dark theme and move JavaScript notice into noscript
+- Fix offline signer disconnect race that reselected the previous address

@@ -1008,6 +1008,8 @@ describe("Security regressions", () => {
     assert.equal(formLogin.status, 200);
     assert.equal(formLogin.headers.get("cache-control"), "no-store");
     const html = await formLogin.text();
+    assert.match(html, /background:\s*#171717/);
+    assert.match(html, /<noscript><p>Enable JavaScript and browser storage to continue\.<\/p><\/noscript>/);
     assert.match(html, /data-next="\/"/);
     const key = html.match(/data-key="([\w-]{43})"/)[1];
     const script = await fetch(url + "/auth/complete.js");
