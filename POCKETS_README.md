@@ -58,10 +58,10 @@ Configure at least one network (`MAINNET_BEACON_URL`, `HOODI_BEACON_URL`, or an 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `CONSOLE_PASSWORD` | Yes | Random password of at least 8 characters to unlock the console. |
-| `MAINNET_BEACON_URL` | No | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-mainnet`. Supports comma-separated fallback URLs. |
+| `MAINNET_BEACON_URL` | Optional | Local/self-hosted Mainnet Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-mainnet`. Supports comma-separated fallback URLs. |
 | `MAINNET_BEACON_API_KEY` | No | Optional `X-API-Key` header sent to your Mainnet Beacon Node. |
 | `MAINNET_RPC_URL` | No (offline signing only) | Local/self-hosted Mainnet Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/mainnet`. |
-| `HOODI_BEACON_URL` | No | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-hoodi`. Supports comma-separated fallback URLs. |
+| `HOODI_BEACON_URL` | Optional | Local/self-hosted Hoodi Beacon Node REST API URL (e.g. `http://host.docker.internal:5052`). Starts `deposit-backend-hoodi`. Supports comma-separated fallback URLs. |
 | `HOODI_BEACON_API_KEY` | No | Optional `X-API-Key` header sent to your Hoodi Beacon Node. |
 | `HOODI_RPC_URL` | No (offline signing only) | Local/self-hosted Hoodi Execution Client JSON-RPC URL (e.g. `http://host.docker.internal:8545`), proxied same-origin at `/rpc/hoodi`. |
 | `VITE_MAINNET_API_URL` | No | Optional override for an external self-hosted Mainnet `deposit-backend` URL (leaves `deposit-backend-mainnet` idle). |
