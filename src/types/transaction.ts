@@ -18,6 +18,7 @@ export interface Transaction {
   validator: Validator;
   state: TransactionState;
   txHash?: `0x${string}`;
+  isSubmitted?: boolean;
   signingError?: SendTransactionErrorType | null;
   confirmationError?: Error | null;
 }

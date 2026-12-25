@@ -13,6 +13,7 @@ import {
   resetUnsignedTx,
   UnsignedTxRequest,
 } from "@/utils/offline";
+import { QueueFeeError } from "@/utils/queue";
 
 import { useReceipt } from "./useReceipt";
 import { useSigningContext } from "./useSigningContext";
@@ -49,6 +50,7 @@ export const useConsolidate = (maxFee: bigint) => {
   const sendConsolidate = async (
     source: `0x${string}`,
     target: `0x${string}`,
+    approvedFee?: bigint,
   ) => {
     setOfflineData(undefined);
     setOfflineError(undefined);
@@ -65,12 +67,10 @@ export const useConsolidate = (maxFee: bigint) => {
       return;
     }
 
-    if (queue.fee > maxFee) {
-      setQueueError(
-        new Error(
-          "The fee exceeds your approved maximum. Close this dialog and review the new fee.",
-        ),
-      );
+    const feeLimit = approvedFee ?? maxFee;
+
+    if (queue.fee > feeLimit) {
+      setQueueError(new QueueFeeError("consolidation", queue.fee, feeLimit));
       return;
     }
 

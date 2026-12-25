@@ -74,7 +74,10 @@ vi.mock("@wagmi/core", () => ({
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ error: new Error("RPC offline"), refetch: mocks.refetch }),
 }));
-vi.mock("@/utils/queue", () => ({ getQueue: mocks.queue }));
+vi.mock("@/utils/queue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/queue")>()),
+  getQueue: mocks.queue,
+}));
 
 beforeEach(() => {
   vi.resetAllMocks();

@@ -34,3 +34,4 @@
 - Mark MAINNET_BEACON_URL and HOODI_BEACON_URL as Optional in POCKETS_README.md
 - Style login unlock handoff page in dark theme and move JavaScript notice into noscript
 - Fix offline signer disconnect race that reselected the previous address
+- Sync upstream queue fee enforcement, fee review UI, and dependency updates

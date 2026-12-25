@@ -13,6 +13,7 @@ import {
 export interface BatchBundleView extends BatchBundle {
   canCheckStatus: boolean;
   error: Error | null;
+  isSubmitted: boolean;
   rejectedRequests: RejectedRequest[];
 }
 
@@ -53,6 +54,7 @@ type Decision =
 const toView = (bundle: BatchBundle): BatchBundleView => ({
   canCheckStatus: false,
   error: null,
+  isSubmitted: false,
   rejectedRequests: [],
   ...bundle,
 });
@@ -301,6 +303,8 @@ export class BatchRunner {
         return;
       }
 
+      this.update(index, { isSubmitted: true });
+
       const outcome = await this.confirm(index, id, generation);
 
       if (!outcome || !this.isCurrent(generation)) {
@@ -308,6 +312,7 @@ export class BatchRunner {
       }
 
       if (outcome.status === "failure") {
+        this.update(index, { isSubmitted: false });
         const decision = await this.fail(
           index,
           new Error("Transaction reverted on-chain"),

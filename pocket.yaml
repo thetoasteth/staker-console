@@ -3,7 +3,7 @@ kind: Pocket
 metadata:
   id: staker-console
   name: "Staker Console"
-  version: "0.2.0"
+  version: "1.0.0"
   description: Manage Ethereum validators locally against your own Beacon & Execution nodes with zero third-party providers.
 compatibility:
   architectures: [arm64, amd64]

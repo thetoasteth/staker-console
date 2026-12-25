@@ -1,10 +1,17 @@
-import { Checkbox, FormControlLabel, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  Typography,
+} from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useChainId } from "wagmi";
 
+import { WarningAlert } from "@/components/WarningAlert";
 import { QueueType } from "@/types";
-import { getFeeLevel } from "@/utils/queue";
+import { formatExactFee, getFeeLevel } from "@/utils/queue";
 import { getQueueByType } from "@/utils/queueType";
 
 import { QueueFeeWarning } from "./QueueFeeWarning";
@@ -25,13 +32,17 @@ export const QueueWarning = ({ type, onApprovedFee }: QueueWarningProps) => {
     queryKey: ["queueApproval", chainId, type],
     queryFn: async () => {
       const current = await getQueueByType(type, chainId);
-      if (!current) throw new Error("Fee unavailable");
+      if (!current) {
+        throw new Error("Unable to retrieve the current queue fee.");
+      }
       return current;
     },
+    enabled: !!chainId && !!type,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   });
+
   const requiresConfirmation =
     !!queue && getFeeLevel(queue.fee) === "excessive";
 
@@ -43,20 +54,47 @@ export const QueueWarning = ({ type, onApprovedFee }: QueueWarningProps) => {
         ? queue?.fee
         : undefined,
     );
+    return () => onApprovedFee(undefined);
   }, [requiresConfirmation, acknowledged, onApprovedFee, queue, isError]);
 
-  if (isError)
+  if (isError) {
     return (
-      <button type="button" onClick={() => void refetch()}>
-        Fee unavailable. Retry lookup
-      </button>
+      <WarningAlert title={`Unable to check ${type} queue fee`} type="error">
+        <Box className="flex items-center justify-between gap-3">
+          <Typography className="text-sm text-white">
+            Failed to load the current {type} queue fee.
+          </Typography>
+          <Button
+            color="primary"
+            size="small"
+            variant="contained"
+            onClick={() => void refetch()}
+          >
+            Retry
+          </Button>
+        </Box>
+      </WarningAlert>
     );
-  if (!queue) return <Typography>Checking the current fee…</Typography>;
+  }
+
+  if (!queue) {
+    return (
+      <Typography className="mb-4 text-sm text-secondaryText">
+        Checking current {type} queue fee...
+      </Typography>
+    );
+  }
 
   return (
     <>
-      <Typography>
-        Maximum {type} fee per request is {queue.fee.toString()} wei.
+      <Typography className="mb-3 text-sm text-secondaryText">
+        Current {type} queue fee per request:{" "}
+        <Typography
+          component="span"
+          className="font-mono text-sm font-semibold text-white"
+        >
+          {formatExactFee(queue.fee)}
+        </Typography>
       </Typography>
       <QueueFeeWarning fee={queue.fee} type={type}>
         {requiresConfirmation && (
@@ -72,7 +110,7 @@ export const QueueWarning = ({ type, onApprovedFee }: QueueWarningProps) => {
             }
             label={
               <Typography className="text-sm text-white">
-                I understand the fee is unusually high and wish to proceed
+                I understand the queue fee is unusually high and wish to proceed
                 anyway.
               </Typography>
             }

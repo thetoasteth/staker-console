@@ -54,7 +54,6 @@ export const ConsolidateConfirmModal: React.FC<
 
   useEffect(() => {
     if (!open) {
-      setApprovedFee(undefined);
       setAcknowledged(false);
       setAckExternal(false);
     }
@@ -71,7 +70,11 @@ export const ConsolidateConfirmModal: React.FC<
   };
 
   const handleConfirm = () => {
-    if (acknowledged && approvedFee !== undefined) {
+    if (
+      acknowledged &&
+      (!isExternalValidator || ackExternal) &&
+      approvedFee !== undefined
+    ) {
       onConfirm(approvedFee);
     }
   };
