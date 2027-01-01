@@ -26,26 +26,30 @@ jobs:
           sh -n scripts/run-deposit-backend.sh
           docker compose -f compose.yaml config --quiet
           # Identical build files can still contain invalid or missing image digests.
-          for image in $(awk '/^FROM / {print $2}' Containerfile); do
+          for image in $(awk '/^FROM / {print $2}' Containerfile Containerfile.backend); do
             [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]
             docker buildx imagetools inspect "$image" > /dev/null
           done
-      - name: Scan the pinned deposit-backend release from compose.yaml
+      - name: Check both networks use the audited backend build
         run: |
-          images=$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(ghcr\.io\/ethstaker\/deposit-backend:[^[:space:]]*\)$/\1/p' compose.yaml)
-          [[ "$(printf '%s\n' "$images" | wc -l)" -eq 2 ]]
-          unique=$(printf '%s\n' "$images" | sort -u)
-          [[ "$(printf '%s\n' "$unique" | wc -l)" -eq 1 ]]
-          [[ "$unique" =~ ^ghcr\.io/ethstaker/deposit-backend:([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)@sha256:[0-9a-f]{64}$ ]]
-          version="v${BASH_REMATCH[1]}"
-          docker buildx imagetools inspect "$unique" > /dev/null
-          git init "$RUNNER_TEMP/backend"
-          cd "$RUNNER_TEMP/backend"
-          backend=https://github.com/ethstaker/deposit-backend.git
-          git fetch --depth 1 "$backend" "refs/tags/${version}"
-          git checkout --detach FETCH_HEAD
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          CGO_ENABLED=0 "$(go env GOPATH)/bin/govulncheck" ./...
+          docker compose -f compose.yaml config --format json | jq -e '
+            [.services["deposit-backend-mainnet"], .services["deposit-backend-hoodi"]]
+            | all(.build.dockerfile == "Containerfile.backend" and .build.context == env.GITHUB_WORKSPACE and .image == null)'
+      - name: Test and scan the backend with its runtime dependencies
+        run: |
+          docker build -f Containerfile.backend --target builder -t backend-builder .
+          docker run --rm backend-builder sh -ec '
+            go test -mod=readonly ./...
+            go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+            govulncheck ./...
+          '
+      - name: Verify the rebuilt backend starts as the Compose user
+        run: |
+          docker build -f Containerfile.backend -t backend-runtime .
+          expected=$(docker run --rm backend-builder sha256sum /deposit-backend)
+          actual=$(docker run --rm --entrypoint sha256sum backend-runtime /deposit-backend)
+          test "$actual" = "$expected"
+          docker run --rm --read-only --user 65534:65534 backend-runtime -help
 
   build-and-test:
     runs-on: ubuntu-latest

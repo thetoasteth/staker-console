@@ -27,7 +27,9 @@ services:
       - VITE_HOODI_APP_URL
 
   deposit-backend-mainnet:
-    image: ghcr.io/ethstaker/deposit-backend:1.0.0@sha256:4072a7911a5cdc8fa9b6917b8e2184faca1c8855d22945f35f3d9a6e1b1bbecb
+    build:
+      context: .
+      dockerfile: Containerfile.backend
     user: "65534:65534"
     read_only: true
     mem_limit: 4g
@@ -46,7 +48,9 @@ services:
       - VITE_MAINNET_API_URL
 
   deposit-backend-hoodi:
-    image: ghcr.io/ethstaker/deposit-backend:1.0.0@sha256:4072a7911a5cdc8fa9b6917b8e2184faca1c8855d22945f35f3d9a6e1b1bbecb
+    build:
+      context: .
+      dockerfile: Containerfile.backend
     user: "65534:65534"
     read_only: true
     mem_limit: 512m

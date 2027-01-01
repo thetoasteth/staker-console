@@ -1,6 +1,6 @@
 # Staker Console — Pockets Edition
 
-This branch (`pockets`) packages [**Staker Console**](https://github.com/ethstaker/staker-console) as a self-hosted [**Pockets**](https://github.com/runpockets/pockets) multi-container (`pockets.dev/v1alpha2` Compose) app configured to run **fully locally against your own Ethereum Beacon & Execution nodes with zero third-party providers**: running [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) from EthStaker's official GHCR image as separate internal containers, removing Reown/WalletConnect Cloud, eliminating public RPC and beacon backend defaults, proxying execution JSON-RPC through your own node, and persisting state and cache under `/data`.
+This branch (`pockets`) packages [**Staker Console**](https://github.com/ethstaker/staker-console) as a self-hosted [**Pockets**](https://github.com/runpockets/pockets) multi-container (`pockets.dev/v1alpha2` Compose) app configured to run **fully locally against your own Ethereum Beacon & Execution nodes with zero third-party providers**: running [ethstaker/deposit-backend](https://github.com/ethstaker/deposit-backend) with patched `go-ethereum` in separate internal containers, removing Reown/WalletConnect Cloud, eliminating public RPC and beacon backend defaults, proxying execution JSON-RPC through your own node, and persisting state and cache under `/data`.
 
 > For a quick overview and upstream links, see [README.md](./README.md).
 
@@ -47,7 +47,7 @@ Keep the published port on loopback. Use a dedicated hostname and HTTPS for netw
 
 - **Multi-service Compose stack (`pocket.yaml` + `compose.yaml`):**
   - `console`: Non-root Node 26 container (`Containerfile`, `mem_limit: 512m`) serving the Vite/React frontend, lock screen, and `/api` + `/rpc` proxies on `0.0.0.0:8080` with `GET /health`.
-  - `deposit-backend-mainnet` (`mem_limit: 4g`, `GOMEMLIMIT=3584MiB`) and `deposit-backend-hoodi` (`mem_limit: 512m`, `GOMEMLIMIT=400MiB`): Non-root (`65534:65534`), read-only containers running EthStaker's official multi-arch `ghcr.io/ethstaker/deposit-backend:1.0.0` image (pinned by digest in `compose.yaml`).
+  - `deposit-backend-mainnet` (`mem_limit: 4g`, `GOMEMLIMIT=3584MiB`) and `deposit-backend-hoodi` (`mem_limit: 512m`, `GOMEMLIMIT=400MiB`): Both run as non-root (`65534:65534`) with a read-only filesystem. [Containerfile.backend](./Containerfile.backend) rebuilds the pinned v1.0.0 source with `go-ethereum` v1.17.12 and replaces the executable in EthStaker’s digest-pinned runtime image. The first build needs access to GitHub and Go module downloads.
 - **Automatic conditional backend startup:** `scripts/run-deposit-backend.sh` (mounted read-only via Compose `configs`) starts each backend container with deduplicated `-beacon-url` flags and optional `-api-key` when `MAINNET_BEACON_URL` / `HOODI_BEACON_URL` is configured, and idles when a network is unused or a valid `VITE_*_API_URL` overrides it. Use absolute HTTP(S) URLs. Each network’s API key is sent to all its configured beacon endpoints, so only include trusted fallbacks.
 - **Persistent storage (`/data`):** Managed volume `data` (`backupPolicy: auto`) mounted on `console` stores saved addresses, labels, the last offline wallet preference (`state.json`), and a short-TTL read-through cache (`cache/`) under `DATA_DIR` (default `/data`).
 - **Self-contained:** Zero outbound `previewApis` declared and no third-party endpoints enabled by default.
@@ -104,7 +104,7 @@ The Pocket saves up to 20 addresses. New and edited labels can have up to 24 cha
 - New deposits bypass the console cache to check each public key and look up pending deposits for each execution withdrawal address. The backend must return an empty HTTP 404 for an unknown key or address. Lookup failures block the request. Offline deposits repeat these checks before broadcast. A backend can lag behind new submissions, so check the wallet for earlier transactions too.
 - If confirmation fails, **Check status** queries the existing submission. Save the hash before closing the dialog or changing wallets. Transaction progress is held in memory. Confirm the outcome before starting another request.
 - Single withdrawals and consolidations stop if the fee rises above the reviewed amount. Review the new amount before trying again. Verify the entire offline transaction on the signing device.
-- `ghcr.io/ethstaker/deposit-backend:1.0.0` supports both validators and builders (`/v1/builders/{address}` and `/v1/builder/{pubkey}`). Builder controls activate automatically once the connected network reaches a builder-capable fork.
+- The rebuilt v1.0.0 backend supports both validators and builders (`/v1/builders/{address}` and `/v1/builder/{pubkey}`). Builder controls activate automatically once the connected network reaches a builder-capable fork.
 - The proxy limits decoded responses to 4 MiB and concurrent API requests to 32. The cache keeps up to 32 memory entries and 128 disk entries. Expired entries cannot satisfy failed refreshes.
 
 ## Local Development, Testing & Docker
@@ -123,7 +123,7 @@ npm run build
 pockets validate
 ```
 
-CI also checks npm advisories and checks image manifests and runs `govulncheck` against the Go backend release tag in `compose.yaml`.
+CI checks npm advisories and image manifests, runs the backend tests and `govulncheck` in the builder, and verifies that the runtime contains the same executable.
 
 ### Local Vite development
 
@@ -139,7 +139,7 @@ Run `node --env-file=.env server/index.js` in one terminal and `npm run dev` in 
 
 ### Build & run with Docker Compose / Podman Compose
 
-`compose.yaml` builds `console` from `Containerfile` and pulls `ghcr.io/ethstaker/deposit-backend:1.0.0` for the Mainnet and Hoodi backend services. Export `CONSOLE_PASSWORD` and your node URLs securely (or place them in a private, untracked `.env` file) and bind port `8080` on loopback if running outside Pockets:
+`compose.yaml` builds `console` from `Containerfile` and builds `Containerfile.backend` for the Mainnet and Hoodi backend services. Export `CONSOLE_PASSWORD` and your node URLs securely (or place them in a private, untracked `.env` file) and bind port `8080` on loopback if running outside Pockets:
 
 ```bash
 CONSOLE_PASSWORD="your-strong-random-password" \

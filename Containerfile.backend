@@ -1,0 +1,18 @@
+FROM docker.io/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS builder
+WORKDIR /src
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+
+# Match the runtime release and reject a moved tag.
+RUN git init . && \
+    git fetch --depth 1 https://github.com/ethstaker/deposit-backend.git refs/tags/v1.0.0 && \
+    git checkout --detach FETCH_HEAD && \
+    test "$(git rev-parse HEAD)" = "0607320c34a74e6ae6113892db66b4aef184b0a4"
+
+# Remove this rebuild when the official image ships a patched go-ethereum.
+RUN go mod edit -require=github.com/ethereum/go-ethereum@v1.17.12 && \
+    go mod tidy && go mod verify && \
+    go build -mod=readonly -trimpath -o /deposit-backend .
+
+FROM ghcr.io/ethstaker/deposit-backend:1.0.0@sha256:4072a7911a5cdc8fa9b6917b8e2184faca1c8855d22945f35f3d9a6e1b1bbecb
+COPY --from=builder /deposit-backend /deposit-backend
+USER 65534:65534
