@@ -7,6 +7,7 @@ import { DashboardValidatorsTable } from "@/components/DashboardValidatorsTable"
 import { Meta } from "@/components/Meta";
 import { MetricCard } from "@/components/MetricCard";
 import { PendingBalanceCard } from "@/components/PendingBalanceCard";
+import { PqRegistrationNotice } from "@/components/PqRegistrationNotice";
 import { useDashboardValidators } from "@/hooks/useValidators";
 import {
   useWallets,
@@ -46,6 +47,11 @@ function Portfolio({
           view={view}
         />
       </Box>
+      {view.canTransact && (
+        <Box className="mb-6">
+          <PqRegistrationNotice role="validator" />
+        </Box>
+      )}
       {error && (
         <Alert
           severity="error"
