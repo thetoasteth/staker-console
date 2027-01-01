@@ -3,6 +3,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TransactionState } from "@/types";
+import { EXECUTION_FAILURE_TOPIC } from "@/utils/safe";
 
 import { useConsolidate } from "./useConsolidate";
 import { useDeposit } from "./useDeposit";
@@ -58,6 +59,7 @@ vi.mock("react", () => ({
 vi.mock("@/config/wagmi", () => ({ config: {}, hasLocalRpc: mocks.localRpc }));
 vi.mock("wagmi", () => ({
   useConnection: () => mocks.connection,
+  usePublicClient: () => ({}),
   useChainId: () => 1,
   useSendTransaction: () => ({ mutate: mocks.send }),
 }));
@@ -136,6 +138,18 @@ describe("wallet identity at dispatch", () => {
 });
 
 describe("receipt recovery", () => {
+  it("rejects a failed inner Safe call even when the outer transaction succeeded", async () => {
+    const safe = "0x5afe";
+    mocks.receipt.mockResolvedValueOnce({
+      transactionHash: "0x01",
+      status: "success",
+      logs: [{ address: safe, topics: [EXECUTION_FAILURE_TOPIC] }],
+    });
+    await expect(checkReceipt(1, "0x01", undefined, safe)).rejects.toThrow(
+      /inside it failed/,
+    );
+  });
+
   it("rechecks the original receipt without requesting another signature", () => {
     const status = useReceipt("0x01");
     expect(status.receiptHash).toBe("0x01");

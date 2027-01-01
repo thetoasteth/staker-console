@@ -15,8 +15,8 @@ import {
 } from "@/utils/offline";
 import { QueueFeeError } from "@/utils/queue";
 
-import { useReceipt } from "./useReceipt";
 import { useSigningContext } from "./useSigningContext";
+import { useTransactionConfirmation } from "./useTransactionConfirmation";
 
 export const useConsolidate = (maxFee: bigint) => {
   const chainId = useChainId();
@@ -43,9 +43,10 @@ export const useConsolidate = (maxFee: bigint) => {
     confirmError,
     checkStatus,
     receiptHash,
+    safeThreshold,
     isConfirmed,
     isPendingConfirmation,
-  } = useReceipt(txHash);
+  } = useTransactionConfirmation(txHash);
 
   const sendConsolidate = async (
     source: `0x${string}`,
@@ -149,6 +150,7 @@ export const useConsolidate = (maxFee: bigint) => {
     offlineError: offlineError ?? sendError ?? undefined,
     queueError,
     sendConsolidate,
+    safeThreshold,
     txHash: receiptHash,
     checkStatus,
     reset,

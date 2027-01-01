@@ -28,8 +28,8 @@ vi.mock("./useSigningContext", () => ({
   }),
 }));
 
-vi.mock("./useReceipt", () => ({
-  useReceipt: (hash?: `0x${string}`) => ({
+vi.mock("./useTransactionConfirmation", () => ({
+  useTransactionConfirmation: (hash?: `0x${string}`) => ({
     confirmError: null,
     checkStatus: vi.fn(),
     receiptHash: hash,

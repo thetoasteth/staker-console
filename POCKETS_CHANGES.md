@@ -36,3 +36,4 @@
 - Fix offline signer disconnect race that reselected the previous address
 - Sync upstream queue fee enforcement, fee review UI, and dependency updates
 - Sync upstream post-quantum registration tools and dependency updates
+- Sync upstream Safe wallet signing progress and track execution through the local RPC proxy

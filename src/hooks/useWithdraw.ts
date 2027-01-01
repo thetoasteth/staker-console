@@ -15,8 +15,8 @@ import {
   getWithdrawalQueue,
 } from "@/utils/withdraw";
 
-import { useReceipt } from "./useReceipt";
 import { useSigningContext } from "./useSigningContext";
+import { useTransactionConfirmation } from "./useTransactionConfirmation";
 
 export const useWithdraw = (maxFee: bigint) => {
   const chainId = useChainId();
@@ -44,9 +44,10 @@ export const useWithdraw = (maxFee: bigint) => {
     confirmError,
     checkStatus,
     receiptHash,
+    safeThreshold,
     isConfirmed,
     isPendingConfirmation,
-  } = useReceipt(txHash);
+  } = useTransactionConfirmation(txHash);
 
   const sendWithdraw = async (
     pubkey: `0x${string}`,
@@ -154,6 +155,7 @@ export const useWithdraw = (maxFee: bigint) => {
     queueError,
     reset,
     sendWithdraw,
+    safeThreshold,
     txHash: receiptHash,
     checkStatus,
   };

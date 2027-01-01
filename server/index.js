@@ -81,6 +81,7 @@ export const ALLOWED_RPC_METHODS = new Set([
   "eth_getBalance",
   "eth_getBlockByNumber",
   "eth_getCode",
+  "eth_getLogs",
   "eth_getStorageAt",
   "eth_getTransactionByHash",
   "eth_getTransactionCount",
@@ -195,6 +196,31 @@ export function matchAllowedApiRoute(subpath) {
   return null;
 }
 
+// Only allow the bounded ExecutionSuccess / ExecutionFailure lookup used by
+// waitForSafeExecution. The runtime image has no frontend dependencies.
+const SAFE_EXECUTION_TOPICS = [
+  "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e",
+  "0x23428b18acfb3ea64b08dc0c1d296ea9c09702c09083ca5272e64d115b687d23",
+];
+
+function isSafeLogQuery(params) {
+  if (!Array.isArray(params) || params.length !== 1) return false;
+  const filter = params[0];
+  if (!filter || typeof filter !== "object" || Object.keys(filter).length !== 4) return false;
+  const { address, fromBlock, toBlock, topics } = filter;
+  const block = /^0x[0-9a-f]{1,16}$/i;
+  if (
+    typeof address !== "string" || !/^0x[0-9a-f]{40}$/i.test(address) ||
+    typeof fromBlock !== "string" || !block.test(fromBlock) ||
+    typeof toBlock !== "string" || !block.test(toBlock) ||
+    !Array.isArray(topics) || topics.length !== 1 ||
+    !Array.isArray(topics[0]) || topics[0].length !== 2 ||
+    !SAFE_EXECUTION_TOPICS.every((topic, i) => topics[0][i] === topic)
+  ) return false;
+  const span = BigInt(toBlock) - BigInt(fromBlock);
+  return span >= 0n && span < 500n;
+}
+
 export function validateJsonRpcPayload(payload) {
   const items = Array.isArray(payload) ? payload : [payload];
   if (items.length === 0 || items.length > MAX_RPC_BATCH_SIZE) {
@@ -225,7 +251,10 @@ export function validateJsonRpcPayload(payload) {
         error: "JSON-RPC request missing valid method",
       };
     }
-    if (!ALLOWED_RPC_METHODS.has(item.method)) {
+    if (
+      !ALLOWED_RPC_METHODS.has(item.method) ||
+      (item.method === "eth_getLogs" && !isSafeLogQuery(item.params))
+    ) {
       return {
         ok: false,
         statusCode: 403,

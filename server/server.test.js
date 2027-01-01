@@ -197,6 +197,29 @@ describe("URL helpers, runtime settings, and JSON-RPC validation", () => {
     assert.equal(matchAllowedApiRoute("/v1/head/../secret"), null);
   });
 
+  it("limits eth_getLogs to Safe execution events for one address and at most 500 blocks", () => {
+    const filter = {
+      address: VALID_ADDRESS,
+      fromBlock: "0x1",
+      toBlock: "0x1f4",
+      topics: [[
+        "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e",
+        "0x23428b18acfb3ea64b08dc0c1d296ea9c09702c09083ca5272e64d115b687d23",
+      ]],
+    };
+    const request = { method: "eth_getLogs", params: [filter] };
+    assert.equal(validateJsonRpcPayload(request).ok, true);
+    for (const params of [
+      [], [null], [filter, filter], [{ ...filter, address: [VALID_ADDRESS] }],
+      [{ ...filter, fromBlock: "earliest" }], [{ ...filter, toBlock: "0x0" }],
+      [{ ...filter, toBlock: "0x1f5" }], [{ ...filter, topics: [null] }],
+      [{ ...filter, topics: [[filter.topics[0][0], null]] }],
+      [{ ...filter, blockHash: "0x01" }],
+    ]) {
+      assert.equal(validateJsonRpcPayload([request, { ...request, params }]).statusCode, 403);
+    }
+  });
+
   it("allowlists only safe Ethereum JSON-RPC methods and rejects admin methods", () => {
     assert.equal(
       validateJsonRpcPayload({

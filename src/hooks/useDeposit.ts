@@ -18,8 +18,8 @@ import {
   UnsignedTxRequest,
 } from "@/utils/offline";
 
-import { useReceipt } from "./useReceipt";
 import { useSigningContext } from "./useSigningContext";
+import { useTransactionConfirmation } from "./useTransactionConfirmation";
 
 export const useDeposit = () => {
   const chainId = useChainId();
@@ -51,9 +51,10 @@ export const useDeposit = () => {
     confirmError,
     checkStatus,
     receiptHash,
+    safeThreshold,
     isConfirmed,
     isPendingConfirmation,
-  } = useReceipt(txHash);
+  } = useTransactionConfirmation(txHash);
 
   const buildTransaction = (depositData: DepositData[]) => {
     const calls: MulticallData[] = depositData.map((data) => ({
@@ -208,6 +209,7 @@ export const useDeposit = () => {
     offlineError:
       offlineError ?? calldataError ?? chainMismatchError ?? undefined,
     reset,
+    safeThreshold,
     txHash: receiptHash,
     checkStatus,
     writeDeposit,

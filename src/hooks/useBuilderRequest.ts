@@ -23,8 +23,8 @@ import {
 } from "@/utils/offline";
 
 import { fetchBuilder } from "./useBuilderLookup";
-import { useReceipt } from "./useReceipt";
 import { useSigningContext } from "./useSigningContext";
+import { useTransactionConfirmation } from "./useTransactionConfirmation";
 
 interface BuilderRequest {
   to: `0x${string}`;
@@ -58,8 +58,8 @@ export const useBuilderRequest = () => {
   } = useSendTransaction();
 
   const signingContext = useSigningContext();
-  const { confirmError, checkStatus, receiptHash, isConfirmed } =
-    useReceipt(txHash);
+  const { confirmError, checkStatus, receiptHash, safeThreshold, isConfirmed } =
+    useTransactionConfirmation(txHash);
 
   const sendRequest = async (request: BuilderRequest) => {
     setOfflineData(undefined);
@@ -241,6 +241,7 @@ export const useBuilderRequest = () => {
     sendBuilderTopUp,
     sendError: sendError ?? (prepareError as unknown as typeof sendError),
     signAnyway,
+    safeThreshold,
     txHash: receiptHash,
     checkStatus,
   };

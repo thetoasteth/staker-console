@@ -4,6 +4,7 @@ import { ExplorerLink } from "@/components/ExplorerLink";
 import { FeeReview } from "@/components/FeeReview";
 import { Transaction, TransactionState } from "@/types";
 import { QueueFeeError } from "@/utils/queue";
+import { getSafeWaitingMessage } from "@/utils/safe";
 
 interface TransactionDetailParams {
   type: string;
@@ -74,7 +75,9 @@ export const TransactionDetail = ({
             {transaction.state === TransactionState.signing &&
               "Signing transaction..."}
             {transaction.state === TransactionState.confirming &&
-              "Awaiting confirmation..."}
+              (transaction.safeThreshold === undefined
+                ? "Awaiting confirmation..."
+                : getSafeWaitingMessage(transaction.safeThreshold))}
             {transaction.state === TransactionState.success &&
               "✓ Transaction confirmed!"}
             {transaction.state === TransactionState.review &&
@@ -103,7 +106,7 @@ export const TransactionDetail = ({
         </Typography>
       </Box>
 
-      {transaction.txHash && (
+      {transaction.txHash && transaction.safeThreshold === undefined && (
         <Box sx={{ mt: 2 }}>
           <Typography className="text-xs text-secondaryText">
             Transaction Hash
