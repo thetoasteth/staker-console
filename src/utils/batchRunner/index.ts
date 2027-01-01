@@ -196,9 +196,9 @@ export class BatchRunner {
         state: TransactionState.verifying,
       });
 
-      const fee = await this.deps()
-        .getFee()
-        .catch(() => undefined);
+      // Keep simulation, signing and every status check on the same wallet.
+      const deps = this.deps();
+      const fee = await deps.getFee().catch(() => undefined);
 
       if (!this.isCurrent(generation)) {
         return;
@@ -231,7 +231,7 @@ export class BatchRunner {
       }
 
       const requests = this.bundles[index].requests;
-      const simulation = await this.deps()
+      const simulation = await deps
         .simulate(requests, fee)
         .catch(() => undefined);
 
@@ -278,7 +278,7 @@ export class BatchRunner {
       let id: string;
 
       try {
-        id = await this.deps().send(requests, fee);
+        id = await deps.send(requests, fee);
       } catch (error) {
         if (!this.isCurrent(generation)) {
           return;
@@ -305,7 +305,7 @@ export class BatchRunner {
 
       this.update(index, { isSubmitted: true });
 
-      const outcome = await this.confirm(index, id, generation);
+      const outcome = await this.confirm(index, id, generation, deps);
 
       if (!outcome || !this.isCurrent(generation)) {
         return;
@@ -333,16 +333,15 @@ export class BatchRunner {
     index: number,
     id: string,
     generation: number,
+    deps: BatchRunnerDeps,
   ): Promise<CallsOutcome | undefined> {
     let waiting: Promise<WaitResult> | null = null;
 
     while (this.isCurrent(generation)) {
-      waiting ??= this.deps()
-        .waitForStatus(id)
-        .then(
-          (outcome): WaitResult => ({ outcome }),
-          (error): WaitResult => ({ error: toError(error) }),
-        );
+      waiting ??= deps.waitForStatus(id).then(
+        (outcome): WaitResult => ({ outcome }),
+        (error): WaitResult => ({ error: toError(error) }),
+      );
 
       this.update(index, {
         canCheckStatus: false,

@@ -145,9 +145,9 @@ describe("receipt recovery", () => {
       status: "success",
       logs: [{ address: safe, topics: [EXECUTION_FAILURE_TOPIC] }],
     });
-    await expect(checkReceipt(1, "0x01", undefined, safe)).rejects.toThrow(
-      /inside it failed/,
-    );
+    await expect(
+      checkReceipt(1, "0x01", { address: safe, isSafe: true }),
+    ).rejects.toThrow(/inside it failed/);
   });
 
   it("rechecks the original receipt without requesting another signature", () => {

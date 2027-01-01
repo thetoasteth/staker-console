@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { useChainId, useConnection, useSendTransaction } from "wagmi";
+import { useChainId, useSendTransaction } from "wagmi";
 
-import { OfflineTransactionDetails } from "@/types";
+import { OfflineTransactionDetails, SubmittedTransaction } from "@/types";
 import {
   getContractAddress,
   getConsolidationQueue,
@@ -20,12 +20,11 @@ import { useTransactionConfirmation } from "./useTransactionConfirmation";
 
 export const useConsolidate = (maxFee: bigint) => {
   const chainId = useChainId();
-  const currentConnection = useConnection();
   const [offlineData, setOfflineData] = useState<
     OfflineTransactionDetails | undefined
   >();
   const [offlineError, setOfflineError] = useState<Error | undefined>();
-  const [txHash, setTxHash] = useState<`0x${string}` | undefined>();
+  const [submission, setSubmission] = useState<SubmittedTransaction>();
   const [queueError, setQueueError] = useState<Error | undefined>();
 
   const contractAddress = useMemo(() => getContractAddress(chainId), [chainId]);
@@ -46,7 +45,7 @@ export const useConsolidate = (maxFee: bigint) => {
     safeThreshold,
     isConfirmed,
     isPendingConfirmation,
-  } = useTransactionConfirmation(txHash);
+  } = useTransactionConfirmation(submission);
 
   const sendConsolidate = async (
     source: `0x${string}`,
@@ -55,7 +54,7 @@ export const useConsolidate = (maxFee: bigint) => {
   ) => {
     setOfflineData(undefined);
     setOfflineError(undefined);
-    setTxHash(undefined);
+    setSubmission(undefined);
     setQueueError(undefined);
     const queue = await getConsolidationQueue(chainId);
 
@@ -82,7 +81,7 @@ export const useConsolidate = (maxFee: bigint) => {
       setQueueError(error as Error);
       return;
     }
-    const isOffline = currentConnection?.connector?.id === "offline";
+    const isOffline = wallet.connector.id === "offline";
     let unsignedTxRequest: UnsignedTxRequest | undefined;
     if (isOffline) {
       try {
@@ -105,7 +104,11 @@ export const useConsolidate = (maxFee: bigint) => {
         onSuccess: (hash) => {
           // Avoid setting the hash when using the offline connect to prevent polling for transaction confirmation
           if (!isOffline) {
-            setTxHash(hash);
+            setSubmission({
+              hash,
+              address: wallet.account,
+              chainId: wallet.chainId,
+            });
           }
         },
         onError: (e) => {
@@ -132,7 +135,7 @@ export const useConsolidate = (maxFee: bigint) => {
   const reset = () => {
     setOfflineData(undefined);
     setOfflineError(undefined);
-    setTxHash(undefined);
+    setSubmission(undefined);
     setQueueError(undefined);
     resetSendTransaction();
     resetUnsignedTx();
@@ -143,8 +146,8 @@ export const useConsolidate = (maxFee: bigint) => {
     contractAddress,
     sendError,
     isConfirmed,
-    isPendingConfirmation: isPendingConfirmation && !!txHash,
-    isPendingSignature: (isPendingSignature || !txHash) && !queueError,
+    isPendingConfirmation: isPendingConfirmation && !!submission,
+    isPendingSignature: (isPendingSignature || !submission) && !queueError,
     isSendSuccess,
     offlineData,
     offlineError: offlineError ?? sendError ?? undefined,

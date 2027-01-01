@@ -6,11 +6,16 @@ import { useChainId } from "wagmi";
 import { config } from "@/config/wagmi";
 import { EXECUTION_FAILURE_TOPIC } from "@/utils/safe";
 
+interface ReceiptOptions {
+  address?: Address;
+  isSafe?: boolean;
+  signal?: AbortSignal;
+}
+
 export async function checkReceipt(
   chainId: number,
   hash: Hash,
-  signal?: AbortSignal,
-  safeAddress?: Address,
+  { signal, address, isSafe }: ReceiptOptions = {},
 ) {
   const client = getPublicClient(config, { chainId });
   if (!client) throw new Error("Execution RPC unavailable");
@@ -18,7 +23,7 @@ export async function checkReceipt(
   const receipt = await client.waitForTransactionReceipt({
     hash,
     signal,
-    timeout: safeAddress ? 0 : undefined,
+    timeout: isSafe ? 0 : undefined,
     onReplaced({ reason, transaction }) {
       if (reason === "repriced") expectedHash = transaction.hash;
     },
@@ -30,13 +35,13 @@ export async function checkReceipt(
   }
   if (receipt.status !== "success")
     throw new Error("Transaction reverted on-chain.");
-  // Some Safes return the outer transaction hash directly. Its receipt can
-  // succeed even when the Safe reports that the inner request failed.
+  // The outer receipt can arrive before Safe detection finishes. Always check
+  // for an inner failure emitted by the submitting wallet.
   if (
-    safeAddress &&
+    address &&
     receipt.logs.some(
       (log) =>
-        log.address.toLowerCase() === safeAddress.toLowerCase() &&
+        log.address.toLowerCase() === address.toLowerCase() &&
         log.topics[0] === EXECUTION_FAILURE_TOPIC,
     )
   ) {
@@ -47,12 +52,25 @@ export async function checkReceipt(
   return receipt.transactionHash;
 }
 
-export function useReceipt(hash?: Hash, safeAddress?: Address) {
-  const chainId = useChainId();
+export function useReceipt(
+  hash?: Hash,
+  {
+    address,
+    chainId: submittedChainId,
+    isSafe,
+  }: {
+    address?: Address;
+    chainId?: number;
+    isSafe?: boolean;
+  } = {},
+) {
+  const connectedChainId = useChainId();
+  const chainId = submittedChainId ?? connectedChainId;
   const result = useQuery({
-    queryKey: ["confirmedTransaction", chainId, hash, safeAddress],
+    queryKey: ["confirmedTransaction", chainId, hash, address, isSafe],
     enabled: !!hash,
-    queryFn: ({ signal }) => checkReceipt(chainId, hash!, signal, safeAddress),
+    queryFn: ({ signal }) =>
+      checkReceipt(chainId, hash!, { signal, address, isSafe }),
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,

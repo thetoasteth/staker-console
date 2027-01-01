@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Hash } from "viem";
-import { useChainId, useConnection, usePublicClient } from "wagmi";
+import { useChainId, usePublicClient } from "wagmi";
 
+import type { SubmittedTransaction } from "@/types";
 import { SafeExecution, waitForSafeExecution } from "@/utils/safe";
 
 import { useReceipt } from "./useReceipt";
@@ -11,23 +11,33 @@ const SAFE_EXECUTION_ERROR = new Error(
   "Your Safe executed this transaction, but the request inside it failed",
 );
 
-export const useTransactionConfirmation = (hash: Hash | undefined) => {
-  const chainId = useChainId();
-  const { address } = useConnection();
+export const useTransactionConfirmation = (
+  submission?: SubmittedTransaction,
+) => {
+  const connectedChainId = useChainId();
+  const chainId = submission?.chainId ?? connectedChainId;
+  const { hash, address } = submission ?? {};
   const publicClient = usePublicClient({ chainId });
-  const threshold = useSafeThreshold();
+  const threshold = useSafeThreshold(submission);
   const [found, setFound] = useState<
-    { execution: SafeExecution; hash: Hash } | undefined
+    (SubmittedTransaction & { execution: SafeExecution }) | undefined
   >();
 
   const isSafe = threshold !== undefined;
-  const execution = found && found.hash === hash ? found.execution : undefined;
+  const execution =
+    found &&
+    found.hash === hash &&
+    found.address === address &&
+    found.chainId === chainId
+      ? found.execution
+      : undefined;
   // A Safe can return either a proposal hash or an on-chain hash. Keep
   // checking the latter without timing out while collecting signatures.
-  const receipt = useReceipt(
-    execution ? undefined : hash,
-    isSafe ? address : undefined,
-  );
+  const receipt = useReceipt(execution ? undefined : hash, {
+    address,
+    chainId,
+    isSafe,
+  });
   const isSettled =
     !!execution || receipt.isConfirmed || !!receipt.confirmError;
 
@@ -44,12 +54,12 @@ export const useTransactionConfirmation = (hash: Hash | undefined) => {
       signal: controller.signal,
     }).then((execution) => {
       if (execution && !controller.signal.aborted) {
-        setFound({ execution, hash });
+        setFound({ execution, hash, address, chainId });
       }
     });
 
     return () => controller.abort();
-  }, [address, hash, isSafe, isSettled, publicClient]);
+  }, [address, chainId, hash, isSafe, isSettled, publicClient]);
 
   if (execution) {
     return {

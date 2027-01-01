@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { encodeFunctionData } from "viem";
-import { useChainId, useConnection, useSendTransaction } from "wagmi";
+import { useChainId, useSendTransaction } from "wagmi";
 
 import { depositAbi, multicallAbi } from "@/abi";
 import {
@@ -8,7 +8,12 @@ import {
   getForkVersion,
   getMulticallContractAddress,
 } from "@/config/networks";
-import { DepositData, MulticallData, OfflineTransactionDetails } from "@/types";
+import {
+  DepositData,
+  MulticallData,
+  OfflineTransactionDetails,
+  SubmittedTransaction,
+} from "@/types";
 import { ChainMismatchError, getContractAddress } from "@/utils/deposit";
 import { verifyNewValidators } from "@/utils/deposit/availability";
 import {
@@ -23,7 +28,6 @@ import { useTransactionConfirmation } from "./useTransactionConfirmation";
 
 export const useDeposit = () => {
   const chainId = useChainId();
-  const currentConnection = useConnection();
   const contractAddress = useMemo(() => getContractAddress(chainId), [chainId]);
   const multicallAddress = useMemo(
     () => getMulticallContractAddress(chainId),
@@ -36,7 +40,7 @@ export const useDeposit = () => {
     OfflineTransactionDetails | undefined
   >();
   const [offlineError, setOfflineError] = useState<Error | undefined>();
-  const [txHash, setTxHash] = useState<`0x${string}` | undefined>();
+  const [submission, setSubmission] = useState<SubmittedTransaction>();
 
   const {
     mutate: sendTransaction,
@@ -54,7 +58,7 @@ export const useDeposit = () => {
     safeThreshold,
     isConfirmed,
     isPendingConfirmation,
-  } = useTransactionConfirmation(txHash);
+  } = useTransactionConfirmation(submission);
 
   const buildTransaction = (depositData: DepositData[]) => {
     const calls: MulticallData[] = depositData.map((data) => ({
@@ -93,7 +97,7 @@ export const useDeposit = () => {
     depositData: DepositData[],
     mode: "new" | "topup",
   ) => {
-    if (txHash || isPendingSignature) return;
+    if (submission || isPendingSignature) return;
     setChainMismatchError(null);
     setCalldataError(null);
     setOfflineData(undefined);
@@ -136,7 +140,7 @@ export const useDeposit = () => {
       setCalldataError(error as Error);
       return;
     }
-    const isOffline = currentConnection?.connector?.id === "offline";
+    const isOffline = wallet.connector.id === "offline";
     let unsignedTxRequest: UnsignedTxRequest | undefined;
     if (isOffline) {
       try {
@@ -154,7 +158,11 @@ export const useDeposit = () => {
         onSuccess: (hash) => {
           // Avoid setting the hash when using the offline connect to prevent polling for transaction confirmation
           if (!isOffline) {
-            setTxHash(hash);
+            setSubmission({
+              hash,
+              address: wallet.account,
+              chainId: wallet.chainId,
+            });
           }
         },
         onError: (e) => {
@@ -191,7 +199,7 @@ export const useDeposit = () => {
     setCalldataError(null);
     setOfflineData(undefined);
     setOfflineError(undefined);
-    setTxHash(undefined);
+    setSubmission(undefined);
     resetSendTransaction();
     resetUnsignedTx();
   };
@@ -202,8 +210,8 @@ export const useDeposit = () => {
       sendError ??
       ((chainMismatchError ?? calldataError) as unknown as typeof sendError),
     isConfirmed,
-    isPendingConfirmation: isPendingConfirmation && !!txHash,
-    isPendingSignature: isPendingSignature || !txHash,
+    isPendingConfirmation: isPendingConfirmation && !!submission,
+    isPendingSignature: isPendingSignature || !submission,
     isSendSuccess,
     offlineData,
     offlineError:

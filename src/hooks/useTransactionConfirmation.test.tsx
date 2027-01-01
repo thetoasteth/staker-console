@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("wagmi", () => ({
   useChainId: () => 1,
-  useConnection: () => ({ address: "0x5afe" }),
   usePublicClient: () => mocks.client,
 }));
 
@@ -53,7 +52,9 @@ let finish: (execution: SafeExecution) => void;
 let root: Root;
 
 const Harness = ({ hash: current }: { hash?: Hash }) => {
-  const result = useTransactionConfirmation(current);
+  const result = useTransactionConfirmation(
+    current ? { hash: current, address: "0x5afe", chainId: 1 } : undefined,
+  );
   useEffect(() => {
     confirmation = result;
   });

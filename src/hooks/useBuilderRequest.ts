@@ -1,12 +1,17 @@
 import BigNumber from "bignumber.js";
 import { useRef, useState } from "react";
-import { useChainId, useConnection, useSendTransaction } from "wagmi";
+import { useChainId, useSendTransaction } from "wagmi";
 
 import {
   getBuilderDepositContractAddress,
   getBuilderExitContractAddress,
 } from "@/config/networks";
-import { Builder, DepositData, OfflineTransactionDetails } from "@/types";
+import {
+  Builder,
+  DepositData,
+  OfflineTransactionDetails,
+  SubmittedTransaction,
+} from "@/types";
 import {
   generateBuilderDepositCalldata,
   generateBuilderExitCalldata,
@@ -36,12 +41,11 @@ interface BuilderRequest {
 
 export const useBuilderRequest = () => {
   const chainId = useChainId();
-  const currentConnection = useConnection();
   const [offlineData, setOfflineData] = useState<
     OfflineTransactionDetails | undefined
   >();
   const [offlineError, setOfflineError] = useState<Error | undefined>();
-  const [txHash, setTxHash] = useState<`0x${string}` | undefined>();
+  const [submission, setSubmission] = useState<SubmittedTransaction>();
   const [prepareError, setPrepareError] = useState<Error | undefined>();
   const [hasStarted, setHasStarted] = useState(false);
   const [feeReview, setFeeReview] = useState<{
@@ -59,12 +63,12 @@ export const useBuilderRequest = () => {
 
   const signingContext = useSigningContext();
   const { confirmError, checkStatus, receiptHash, safeThreshold, isConfirmed } =
-    useTransactionConfirmation(txHash);
+    useTransactionConfirmation(submission);
 
   const sendRequest = async (request: BuilderRequest) => {
     setOfflineData(undefined);
     setOfflineError(undefined);
-    setTxHash(undefined);
+    setSubmission(undefined);
     setPrepareError(undefined);
     setFeeReview(null);
     setHasStarted(true);
@@ -113,7 +117,7 @@ export const useBuilderRequest = () => {
       setPrepareError(error as Error);
       return;
     }
-    const isOffline = currentConnection?.connector?.id === "offline";
+    const isOffline = wallet.connector.id === "offline";
     let unsignedTxRequest: UnsignedTxRequest | undefined;
     if (isOffline) {
       try {
@@ -135,7 +139,11 @@ export const useBuilderRequest = () => {
       {
         onSuccess: (hash) => {
           if (!isOffline) {
-            setTxHash(hash);
+            setSubmission({
+              hash,
+              address: wallet.account,
+              chainId: wallet.chainId,
+            });
           }
         },
         onError: (e) => {
@@ -216,7 +224,7 @@ export const useBuilderRequest = () => {
     setFeeReview(null);
     setOfflineData(undefined);
     setOfflineError(undefined);
-    setTxHash(undefined);
+    setSubmission(undefined);
     setPrepareError(undefined);
     setHasStarted(false);
     resetSendTransaction();
@@ -230,7 +238,7 @@ export const useBuilderRequest = () => {
     isConfirmed,
     isPendingSignature:
       hasStarted &&
-      (isPendingSignature || !txHash) &&
+      (isPendingSignature || !submission) &&
       !prepareError &&
       !feeReview,
     offlineData,
