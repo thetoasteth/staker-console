@@ -38,3 +38,4 @@
 - Sync upstream post-quantum registration tools and dependency updates
 - Sync upstream Safe wallet signing progress and track execution through the local RPC proxy
 - Track Safe confirmations on the submitting wallet and detect failed requests in single and batch receipts
+- Enable GitHub Actions on the fork for pushes to pockets
