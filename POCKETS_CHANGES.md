@@ -40,3 +40,4 @@
 - Track Safe confirmations on the submitting wallet and detect failed requests in single and batch receipts
 - Enable GitHub Actions on the fork for pushes to pockets
 - Rebuild the Mainnet and Hoodi deposit backend with patched go-ethereum and audit it in CI
+- Pin patched OpenTelemetry tracing in the deposit backend build
